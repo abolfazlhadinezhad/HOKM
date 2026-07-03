@@ -157,6 +157,11 @@ function handleSocket(socket, io) {
         return emitError(socket, 'You are not in any room', 'NOT_IN_ROOM');
       }
 
+      // فقط میزبان اتاق (seat 0) اجازه‌ی شروع بازی رو داره
+      if (session.seat !== 0) {
+        return emitError(socket, 'Only the room host can start the game', 'NOT_HOST');
+      }
+
       const { roomId } = session;
       const { room, hakemSeat, revealSequence } = await roomService.startGame({ roomId });
 

@@ -26,8 +26,10 @@ router.post('/logout', logoutHandler);
 // GET /api/auth/me - اطلاعات کاربر جاری (نیازمند access token)
 router.get('/me', requireAuth, meHandler);
 
-// DEV ONLY: Quick token generation for testing (no OTP required)
-if (process.env.NODE_ENV !== 'production') {
+// DEV ONLY: تولید سریع توکن برای تست (بدون نیاز به OTP)
+// این route فقط وقتی فعاله که هم NODE_ENV production نباشه، هم صراحتاً ALLOW_TEST_TOKEN=true ست شده باشه
+// (دو شرط عمداً - برای جلوگیری از باز موندن تصادفی این route روی سرور واقعی)
+if (process.env.NODE_ENV !== 'production' && process.env.ALLOW_TEST_TOKEN === 'true') {
   const prisma = require('../config/prisma');
 
   router.post('/test-token', async (req, res) => {

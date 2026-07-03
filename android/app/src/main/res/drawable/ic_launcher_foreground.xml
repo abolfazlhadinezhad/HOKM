@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- نماد ساده‌ی خال پیک (Spade) وسط آیکون، با فاصله‌ی امن adaptive icon -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,28
+            C54,28 34,46 34,60
+            C34,69.5 41,76 49,76
+            C51.5,76 53,75 54,73.5
+            C53,80 50,84 44,88
+            L64,88
+            C58,84 55,80 54,73.5
+            C55,75 56.5,76 59,76
+            C67,76 74,69.5 74,60
+            C74,46 54,28 54,28 Z" />
+</vector>
