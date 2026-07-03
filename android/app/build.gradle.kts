@@ -6,12 +6,12 @@ plugins {
 
 android {
     namespace = "com.hokm.platform"
-    compileSdk = 35
+    compileSdk = 34
 
     defaultConfig {
         applicationId = "com.hokm.platform"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 34
         versionCode = 1
         versionName = "0.1.0"
 
