@@ -1,8 +1,6 @@
 // سرویس مدیریت اتاق (Room) بازی حکم
 // مسئولیت: ساخت اتاق، پیوستن/خروج بازیکن، و شروع بازی وقتی ۴ نفر کامل شدن.
 // state اتاق در Redis نگه‌داری می‌شه (از طریق gameState.repository).
-//
-// این سرویس هنوز به Socket.IO وصل نیست (فاز ۵) - فقط توابع خالص/async قابل تست هستن.
 
 const { v4: uuidv4 } = require('uuid');
 const {
@@ -126,12 +124,6 @@ async function leaveRoom({ roomId, userId }) {
   if (isEmpty) {
     await deleteRoom(room.id, room.inviteCode);
     return null;
-  }
-
-  // اگه بازی در جریان بود و یکی رفت، فعلاً فقط وضعیت اتاق رو علامت می‌زنیم
-  // (منطق دقیق جایگزینی با ربات یا لغو بازی، فاز ۵/۸ هست)
-  if (room.status === 'IN_PROGRESS') {
-    room.status = 'ABANDONED';
   }
 
   await saveRoom(room);

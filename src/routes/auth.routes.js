@@ -7,6 +7,7 @@ const {
   meHandler,
 } = require('../controllers/auth.controller');
 const { requireAuth } = require('../middlewares/auth');
+const { signAccessToken } = require('../services/token.service');
 
 const router = express.Router();
 
@@ -24,5 +25,37 @@ router.post('/logout', logoutHandler);
 
 // GET /api/auth/me - اطلاعات کاربر جاری (نیازمند access token)
 router.get('/me', requireAuth, meHandler);
+
+// DEV ONLY: Quick token generation for testing (no OTP required)
+if (process.env.NODE_ENV !== 'production') {
+  const prisma = require('../config/prisma');
+
+  router.post('/test-token', async (req, res) => {
+    try {
+      const { userId, displayName } = req.body;
+      if (!userId) {
+        return res.status(400).json({ error: 'userId is required' });
+      }
+
+      // Find or create user
+      let user = await prisma.user.findUnique({ where: { id: userId } });
+      if (!user) {
+        user = await prisma.user.create({
+          data: {
+            id: userId,
+            phoneNumber: `0900${Date.now().toString().slice(-7)}`,
+            username: displayName || `test_${userId.slice(0, 8)}`,
+          },
+        });
+      }
+
+      const token = signAccessToken(user);
+      res.json({ token, user: { id: user.id, username: user.username } });
+    } catch (err) {
+      console.error('test-token error:', err);
+      res.status(500).json({ error: err.message });
+    }
+  });
+}
 
 module.exports = router;

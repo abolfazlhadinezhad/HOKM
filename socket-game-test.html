@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Hokm Game Test Client</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Segoe UI', Tahoma, sans-serif; background: #0f172a; color: #e2e8f0; }
+
+    .tabs { display: flex; background: #1e293b; border-bottom: 2px solid #334155; }
+    .tab { padding: 12px 24px; cursor: pointer; color: #94a3b8; border-bottom: 3px solid transparent; }
+    .tab:hover { color: #e2e8f0; }
+    .tab.active { color: #38bdf8; border-bottom-color: #38bdf8; }
+
+    .panel { display: none; padding: 20px; }
+    .panel.active { display: block; }
+
+    .status-bar { background: #1e293b; padding: 10px 20px; display: flex; gap: 20px; align-items: center; font-size: 13px; }
+    .status-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+    .status-dot.on { background: #4ade80; }
+    .status-dot.off { background: #f87171; }
+
+    .controls { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+    button { padding: 8px 16px; border: none; border-radius: 6px; cursor: pointer; font-size: 13px; font-weight: 600; }
+    .btn-primary { background: #3b82f6; color: white; }
+    .btn-primary:hover { background: #2563eb; }
+    .btn-success { background: #22c55e; color: white; }
+    .btn-success:hover { background: #16a34a; }
+    .btn-danger { background: #ef4444; color: white; }
+    .btn-danger:hover { background: #dc2626; }
+    .btn-secondary { background: #475569; color: white; }
+    .btn-secondary:hover { background: #374151; }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    input, select { padding: 8px 12px; border: 1px solid #334155; border-radius: 6px; background: #1e293b; color: #e2e8f0; font-size: 13px; }
+    input:focus, select:focus { outline: none; border-color: #3b82f6; }
+
+    .hand { display: flex; gap: 6px; flex-wrap: wrap; margin: 12px 0; min-height: 60px; }
+    .card { width: 55px; height: 80px; border-radius: 6px; display: flex; flex-direction: column; align-items: center; justify-content: center; font-weight: bold; font-size: 14px; cursor: pointer; border: 2px solid transparent; transition: all 0.15s; }
+    .card:hover { transform: translateY(-4px); border-color: #38bdf8; }
+    .card.selected { border-color: #facc15; box-shadow: 0 0 10px #facc1580; }
+    .card.red { background: #fecaca; color: #991b1b; }
+    .card.black { background: #e2e8f0; color: #1e293b; }
+    .card .suit { font-size: 20px; }
+    .card .rank { font-size: 13px; }
+
+    .trick-area { background: #1e293b; border-radius: 8px; padding: 16px; margin: 12px 0; min-height: 100px; }
+    .trick-area h3 { font-size: 13px; color: #94a3b8; margin-bottom: 8px; }
+    .trick-cards { display: flex; gap: 12px; flex-wrap: wrap; }
+    .trick-card { text-align: center; }
+    .trick-card .seat-label { font-size: 11px; color: #64748b; margin-bottom: 4px; }
+    .trick-card .mini-card { width: 50px; height: 70px; border-radius: 4px; display: flex; flex-direction: column; align-items: center; justify-content: center; font-weight: bold; font-size: 13px; }
+    .trick-card .mini-card.red { background: #fecaca; color: #991b1b; }
+    .trick-card .mini-card.black { background: #e2e8f0; color: #1e293b; }
+    .trick-card .mini-card .suit { font-size: 18px; }
+
+    .score-board { background: #1e293b; border-radius: 8px; padding: 12px 16px; display: flex; gap: 24px; font-size: 13px; }
+    .score-team { display: flex; gap: 6px; align-items: center; }
+    .score-team .label { color: #94a3b8; }
+    .score-team .value { font-weight: bold; font-size: 18px; }
+
+    .info { background: #1e293b; border-radius: 8px; padding: 12px 16px; margin: 8px 0; font-size: 13px; line-height: 1.6; }
+    .info strong { color: #38bdf8; }
+    .info .phase { color: #facc15; font-weight: bold; }
+
+    .log { background: #0f172a; border: 1px solid #334155; border-radius: 6px; padding: 10px; height: 180px; overflow-y: auto; font-size: 12px; font-family: monospace; margin-top: 10px; }
+    .log p { margin: 2px 0; }
+    .log .err { color: #f87171; }
+    .log .ok { color: #4ade80; }
+    .log .info { color: #38bdf8; background: none; padding: 0; margin: 2px 0; border: none; }
+
+    .hokm-select { display: flex; gap: 8px; margin: 8px 0; }
+    .hokm-btn { width: 70px; height: 40px; font-size: 16px; }
+
+    .room-info { background: #1e293b; border-radius: 8px; padding: 12px 16px; margin: 8px 0; font-size: 13px; }
+    .room-info .code { font-family: monospace; font-size: 18px; color: #facc15; letter-spacing: 2px; }
+  </style>
+</head>
+<body>
+  <div class="status-bar">
+    <span class="status-dot off" id="globalStatus"></span>
+    <span id="globalStatusText">Disconnected</span>
+    <span style="margin-left: auto; color: #64748b;">Server: http://localhost:3000</span>
+  </div>
+
+  <div class="tabs" id="tabs">
+    <div class="tab active" data-player="0">Player 1</div>
+    <div class="tab" data-player="1">Player 2</div>
+    <div class="tab" data-player="2">Player 3</div>
+    <div class="tab" data-player="3">Player 4</div>
+  </div>
+
+  <div id="panels"></div>
+
+  <script src="https://cdn.socket.io/4.8.3/socket.io.min.js"></script>
+  <script>
+    const SERVER = 'http://localhost:3000';
+    const SUIT_SYMBOLS = { SPADES: '♠', HEARTS: '♥', DIAMONDS: '♦', CLUBS: '♣' };
+    const SUIT_COLORS = { SPADES: 'black', HEARTS: 'red', DIAMONDS: 'red', CLUBS: 'black' };
+
+    const players = [
+      { id: 'player1', name: 'Ali', socket: null, token: null, seat: null, roomId: null, hand: [], phase: null, turnSeat: null, hokmSuit: null, hakemSeat: null, currentTrick: [], scoreState: null },
+      { id: 'player2', name: 'Sara', socket: null, token: null, seat: null, roomId: null, hand: [], phase: null, turnSeat: null, hokmSuit: null, hakemSeat: null, currentTrick: [], scoreState: null },
+      { id: 'player3', name: 'Reza', socket: null, token: null, seat: null, roomId: null, hand: [], phase: null, turnSeat: null, hokmSuit: null, hakemSeat: null, currentTrick: [], scoreState: null },
+      { id: 'player4', name: 'Mini', socket: null, token: null, seat: null, roomId: null, hand: [], phase: null, turnSeat: null, hokmSuit: null, hakemSeat: null, currentTrick: [], scoreState: null },
+    ];
+
+    let activePlayer = 0;
+
+    // =========================================================================
+    // UI Building
+    // =========================================================================
+
+    function buildPanels() {
+      const container = document.getElementById('panels');
+      container.innerHTML = '';
+      players.forEach((p, i) => {
+        const panel = document.createElement('div');
+        panel.className = `panel ${i === activePlayer ? 'active' : ''}`;
+        panel.id = `panel-${i}`;
+        panel.innerHTML = `
+          <h2 style="margin-bottom: 8px;">Player ${i + 1}: ${p.name}</h2>
+          <div class="info" id="info-${i}">
+            <span class="phase">Not connected</span>
+          </div>
+          <div class="room-info" id="room-info-${i}" style="display:none;">
+            Room ID: <span id="room-id-${i}" style="color:#94a3b8; font-family:monospace;"></span><br>
+            Invite Code: <span class="code" id="invite-code-${i}"></span>
+          </div>
+          <div class="controls" id="controls-${i}">
+            <button class="btn-primary" onclick="login(${i})">Login</button>
+            <button class="btn-success" onclick="createRoom(${i})" disabled id="btn-create-${i}">Create Room</button>
+            <input placeholder="Invite Code" id="join-code-${i}" style="width:120px;" />
+            <button class="btn-secondary" onclick="joinRoom(${i})" disabled id="btn-join-${i}">Join</button>
+            <button class="btn-danger" onclick="leaveRoom(${i})" disabled id="btn-leave-${i}">Leave</button>
+            <button class="btn-success" onclick="startGame(${i})" disabled id="btn-start-${i}">Start Game</button>
+          </div>
+          <div id="hokm-area-${i}" style="display:none;">
+            <p style="font-size:13px; color:#94a3b8; margin-bottom:6px;">Choose Trump Suit:</p>
+            <div class="hokm-select">
+              <button class="hokm-btn btn-primary" onclick="chooseHokm(${i},'SPADES')">♠ Spades</button>
+              <button class="hokm-btn btn-danger" onclick="chooseHokm(${i},'HEARTS')">♥ Hearts</button>
+              <button class="hokm-btn btn-danger" onclick="chooseHokm(${i},'DIAMONDS')">♦ Diamonds</button>
+              <button class="hokm-btn btn-secondary" onclick="chooseHokm(${i},'CLUBS')">♣ Clubs</button>
+            </div>
+          </div>
+          <div class="score-board" id="score-${i}" style="display:none;">
+            <div class="score-team"><span class="label">Team 0:</span><span class="value" id="score-0-${i}">0</span></div>
+            <div class="score-team"><span class="label">Team 1:</span><span class="value" id="score-1-${i}">0</span></div>
+            <div class="score-team"><span class="label">Tricks:</span><span class="value" id="tricks-played-${i}">0</span></div>
+          </div>
+          <div class="trick-area" id="trick-area-${i}">
+            <h3>Table (Current Trick)</h3>
+            <div class="trick-cards" id="trick-cards-${i}"></div>
+          </div>
+          <div>
+            <p style="font-size:12px; color:#64748b; margin-bottom:4px;">Your Hand:</p>
+            <div class="hand" id="hand-${i}"></div>
+          </div>
+          <div class="log" id="log-${i}"></div>
+        `;
+        container.appendChild(panel);
+      });
+    }
+
+    function log(i, msg, type = '') {
+      const el = document.getElementById(`log-${i}`);
+      const p = document.createElement('p');
+      p.className = type;
+      p.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+      el.prepend(p);
+    }
+
+    function updateInfo(i) {
+      const p = players[i];
+      const el = document.getElementById(`info-${i}`);
+      let html = `<span class="phase">${p.phase || 'Not connected'}</span>`;
+      if (p.seat !== null) html += ` | Seat: <strong>${p.seat}</strong>`;
+      if (p.hokmSuit) html += ` | Trump: <strong>${SUIT_SYMBOLS[p.hokmSuit]} ${p.hokmSuit}</strong>`;
+      if (p.hakemSeat !== null) html += ` | Hakem: <strong>Seat ${p.hakemSeat}</strong>`;
+      if (p.turnSeat !== null) html += ` | Turn: <strong>Seat ${p.turnSeat}</strong>`;
+      const isMyTurn = p.turnSeat === p.seat && p.phase === 'PLAYING';
+      if (isMyTurn) html += ` | <strong style="color:#4ade80;">YOUR TURN!</strong>`;
+      el.innerHTML = html;
+    }
+
+    function renderHand(i) {
+      const p = players[i];
+      const el = document.getElementById(`hand-${i}`);
+      el.innerHTML = '';
+      p.hand.forEach((card) => {
+        const div = document.createElement('div');
+        div.className = `card ${SUIT_COLORS[card.suit]}`;
+        div.innerHTML = `<span class="rank">${card.rank}</span><span class="suit">${SUIT_SYMBOLS[card.suit]}</span>`;
+        div.onclick = () => playCard(i, card.id);
+        el.appendChild(div);
+      });
+    }
+
+    function renderTrick(i) {
+      const p = players[i];
+      const el = document.getElementById(`trick-cards-${i}`);
+      el.innerHTML = '';
+      if (!p.currentTrick || p.currentTrick.length === 0) {
+        el.innerHTML = '<span style="color:#475569; font-size:12px;">No cards played yet</span>';
+        return;
+      }
+      p.currentTrick.forEach(({ seat, card }) => {
+        const div = document.createElement('div');
+        div.className = 'trick-card';
+        div.innerHTML = `
+          <div class="seat-label">Seat ${seat}</div>
+          <div class="mini-card ${SUIT_COLORS[card.suit]}">
+            <span>${card.rank}</span>
+            <span class="suit">${SUIT_SYMBOLS[card.suit]}</span>
+          </div>
+        `;
+        el.appendChild(div);
+      });
+    }
+
+    function renderScore(i) {
+      const p = players[i];
+      const el = document.getElementById(`score-${i}`);
+      if (!p.scoreState) { el.style.display = 'none'; return; }
+      el.style.display = 'flex';
+      document.getElementById(`score-0-${i}`).textContent = p.scoreState.tricksWon[0];
+      document.getElementById(`score-1-${i}`).textContent = p.scoreState.tricksWon[1];
+      document.getElementById(`tricks-played-${i}`).textContent = p.scoreState.tricksPlayed;
+    }
+
+    function updateButtons(i) {
+      const p = players[i];
+      const loggedIn = !!p.token;
+      const inRoom = !!p.roomId;
+      document.getElementById(`btn-create-${i}`).disabled = !loggedIn || inRoom;
+      document.getElementById(`btn-join-${i}`).disabled = !loggedIn || inRoom;
+      document.getElementById(`btn-leave-${i}`).disabled = !inRoom;
+      document.getElementById(`btn-start-${i}`).disabled = !inRoom;
+
+      const hokmArea = document.getElementById(`hokm-area-${i}`);
+      hokmArea.style.display = (p.phase === 'HOKM_SELECTION' && p.seat === p.hakemSeat) ? 'block' : 'none';
+    }
+
+    function updateRoomInfo(i) {
+      const p = players[i];
+      const el = document.getElementById(`room-info-${i}`);
+      if (!p.roomId) { el.style.display = 'none'; return; }
+      el.style.display = 'block';
+    }
+
+    function updateGlobalStatus() {
+      const anyConnected = players.some((p) => p.socket && p.socket.connected);
+      document.getElementById('globalStatus').className = anyConnected ? 'status-dot on' : 'status-dot off';
+      document.getElementById('globalStatusText').textContent = anyConnected ? 'Connected' : 'Disconnected';
+    }
+
+    // =========================================================================
+    // Actions
+    // =========================================================================
+
+    async function login(i) {
+      const p = players[i];
+      if (p.token) {
+        return log(i, 'Already logged in', 'err');
+      }
+      try {
+        const res = await fetch(`${SERVER}/api/auth/test-token`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId: p.id, displayName: p.name }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Login failed');
+        p.token = data.token;
+        log(i, `Logged in as ${data.user.username}`, 'ok');
+
+        // Connect socket
+        p.socket = io(SERVER, { auth: { token: p.token } });
+        setupSocketListeners(i, p.socket);
+      } catch (err) {
+        log(i, `Login failed: ${err.message}`, 'err');
+      }
+    }
+
+    function createRoom(i) {
+      if (!players[i].socket) return log(i, 'Not connected', 'err');
+      players[i].socket.emit('room:create', { mode: 'CASUAL' });
+    }
+
+    function joinRoom(i) {
+      if (!players[i].socket) return log(i, 'Not connected', 'err');
+      const code = document.getElementById(`join-code-${i}`).value.trim();
+      if (!code) return log(i, 'Enter an invite code first', 'err');
+      players[i].socket.emit('room:join', { inviteCode: code });
+    }
+
+    function leaveRoom(i) {
+      if (!players[i].socket) return log(i, 'Not connected', 'err');
+      players[i].socket.emit('room:leave');
+      players[i].roomId = null;
+      players[i].seat = null;
+      players[i].hand = [];
+      players[i].phase = null;
+      players[i].hokmSuit = null;
+      players[i].hakemSeat = null;
+      players[i].currentTrick = [];
+      players[i].scoreState = null;
+      renderHand(i);
+      renderTrick(i);
+      renderScore(i);
+      updateInfo(i);
+      updateButtons(i);
+      updateRoomInfo(i);
+    }
+
+    function startGame(i) {
+      if (!players[i].socket) return log(i, 'Not connected', 'err');
+      players[i].socket.emit('game:start');
+    }
+
+    function chooseHokm(i, suit) {
+      if (!players[i].socket) return log(i, 'Not connected', 'err');
+      players[i].socket.emit('game:choose_hokm', { suit });
+    }
+
+    function playCard(i, cardId) {
+      const p = players[i];
+      if (!p.socket) return log(i, 'Not connected', 'err');
+      if (p.phase !== 'PLAYING') return log(i, 'Game not in playing phase', 'err');
+      if (p.turnSeat !== p.seat) return log(i, 'Not your turn', 'err');
+      p.socket.emit('game:play_card', { cardId });
+    }
+
+    // =========================================================================
+    // Socket Listeners
+    // =========================================================================
+
+    function setupSocketListeners(i, socket) {
+      socket.on('connect', () => {
+        log(i, `Connected (socket: ${socket.id})`, 'ok');
+        updateGlobalStatus();
+        updateInfo(i);
+        updateButtons(i);
+      });
+
+      socket.on('disconnect', (reason) => {
+        log(i, `Disconnected: ${reason}`, 'err');
+        p.token = null;
+        p.socket = null;
+        p.roomId = null;
+        p.seat = null;
+        updateGlobalStatus();
+        updateInfo(i);
+        updateButtons(i);
+        updateRoomInfo(i);
+      });
+
+      socket.on('error', (data) => {
+        log(i, `Error: ${data.message}`, 'err');
+      });
+
+      // Room events
+      socket.on('room:state', (data) => {
+        const { room, yourSeat } = data;
+        players[i].roomId = room.id;
+        players[i].seat = yourSeat;
+        document.getElementById(`room-id-${i}`).textContent = room.id.slice(0, 8) + '...';
+        document.getElementById(`invite-code-${i}`).textContent = room.inviteCode;
+        updateRoomInfo(i);
+        updateButtons(i);
+        log(i, `Room: ${room.id.slice(0, 8)}... | Seat: ${yourSeat} | Players: ${room.seats.filter(s => s.userId).length}/4`);
+      });
+
+      // Game events
+      socket.on('game:started', (data) => {
+        players[i].phase = 'HAKEM_SELECTION';
+        players[i].hakemSeat = data.hakemSeat;
+        log(i, `Game started! Hakem is seat ${data.hakemSeat}`);
+        log(i, `Reveal sequence: ${data.revealSequence.map(r => `Seat ${r.seat}:${r.card.rank}${SUIT_SYMBOLS[r.card.suit]}`).join(' → ')}`);
+        updateInfo(i);
+        updateButtons(i);
+      });
+
+      socket.on('game:hokm_chosen', (data) => {
+        players[i].hokmSuit = data.hokmSuit;
+        log(i, `Trump suit chosen: ${SUIT_SYMBOLS[data.hokmSuit]} ${data.hokmSuit}`);
+        updateInfo(i);
+      });
+
+      socket.on('game:state', (state) => {
+        players[i].phase = state.phase;
+        players[i].hokmSuit = state.hokmSuit;
+        players[i].hakemSeat = state.hakemSeat;
+        players[i].turnSeat = state.turnSeat;
+        players[i].currentTrick = state.currentTrick;
+        players[i].scoreState = state.scoreState;
+
+        // Update hand
+        const myHand = state.hands[state.yourTeam !== undefined ? players[i].seat : players[i].seat];
+        if (Array.isArray(myHand)) {
+          players[i].hand = myHand;
+        }
+
+        renderHand(i);
+        renderTrick(i);
+        renderScore(i);
+        updateInfo(i);
+        updateButtons(i);
+      });
+
+      socket.on('game:card_played', (data) => {
+        log(i, `Seat ${data.seat} played ${data.card.rank}${SUIT_SYMBOLS[data.card.suit]}`);
+      });
+
+      socket.on('game:trick_result', (data) => {
+        log(i, `Trick won by Seat ${data.winningSeat}! Score: T0=${data.tricksWon[0]} T1=${data.tricksWon[1]}`, 'ok');
+      });
+
+      socket.on('game:round_over', (data) => {
+        players[i].phase = 'ROUND_OVER';
+        log(i, `ROUND OVER! Team ${data.winningTeam} wins! (${data.reason})`, 'ok');
+        log(i, `Final score: T0=${data.tricksWon[0]} T1=${data.tricksWon[1]}`);
+        updateInfo(i);
+      });
+    }
+
+    // =========================================================================
+    // Tab switching
+    // =========================================================================
+
+    document.getElementById('tabs').addEventListener('click', (e) => {
+      const tab = e.target.closest('.tab');
+      if (!tab) return;
+      const idx = parseInt(tab.dataset.player);
+      activePlayer = idx;
+      document.querySelectorAll('.tab').forEach((t) => t.classList.remove('active'));
+      tab.classList.add('active');
+      document.querySelectorAll('.panel').forEach((p) => p.classList.remove('active'));
+      document.getElementById(`panel-${idx}`).classList.add('active');
+    });
+
+    // =========================================================================
+    // Init
+    // =========================================================================
+    buildPanels();
+  </script>
+</body>
+</html>
