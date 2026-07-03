@@ -1,0 +1,280 @@
+// موتور اصلی بازی حکم - یک state machine خالص (pure)
+// بدون هیچ وابستگی به Redis/DB/Socket - فقط منطق و state درون‌حافظه‌ای
+// این کلاس مسئول یک «دور» کامل بازی (۱۳ دست) هست.
+//
+// فازهای دور:
+// HAKEM_SELECTION  -> پخش تکی تا اولین آس، تعیین حاکم
+// HOKM_SELECTION   -> پخش کامل ۱۳ کارت، حاکم باید خال حکم رو انتخاب کنه
+// PLAYING          -> بازی دست‌به‌دست تا وقتی یک تیم ۷ دست ببره
+// ROUND_OVER       -> دور تموم شده، برنده مشخصه
+
+const { dealToFindHakem, dealFullHands } = require('./dealer');
+const { selectHokmSuit, HokmSelectionError } = require('./hokmSelection');
+const { isValidPlay, determineTrickWinner, InvalidMoveError } = require('./trickRules');
+const { createInitialScoreState, recordTrickWin, checkRoundOver } = require('./scoring');
+const { nextSeat } = require('./turnOrder');
+const { PLAYERS_COUNT, TEAM_OF_SEAT } = require('./constants');
+
+const PHASES = {
+  HAKEM_SELECTION: 'HAKEM_SELECTION',
+  HOKM_SELECTION: 'HOKM_SELECTION',
+  PLAYING: 'PLAYING',
+  ROUND_OVER: 'ROUND_OVER',
+};
+
+class GameStateError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'GameStateError';
+  }
+}
+
+class HokmRoundEngine {
+  /**
+   * @param {object} [options]
+   * @param {Function} [options.rng] - تابع تصادفی قابل تزریق (برای تست deterministic)
+   * @param {number} [options.startSeat] - seat شروع پخش اولیه‌ی تعیین حاکم
+   */
+  constructor(options = {}) {
+    this.rng = options.rng || Math.random;
+    this.phase = PHASES.HAKEM_SELECTION;
+
+    this.hakemSeat = null;
+    this.hokmSuit = null;
+    this.hands = null; // { 0: [...13 cards], 1: [...], 2: [...], 3: [...] }
+
+    this.currentTrick = []; // آرایه‌ی { seat, card } برای دست جاری
+    this.ledSuit = null;
+    this.turnSeat = null;
+
+    this.scoreState = createInitialScoreState();
+    this.trickHistory = []; // آرشیو دست‌های تمام‌شده برای replay/آمار
+    this.roundResult = null;
+
+    this._initialStartSeat = options.startSeat ?? 0;
+  }
+
+  // ==========================================================================
+  // فاز ۱: تعیین حاکم
+  // ==========================================================================
+
+  /**
+   * اجرای پخش تکی برای تعیین حاکم. باید فقط یک‌بار در ابتدای دور صدا زده بشه.
+   * @returns {{ hakemSeat: number, revealSequence: Array }}
+   */
+  dealForHakem() {
+    if (this.phase !== PHASES.HAKEM_SELECTION) {
+      throw new GameStateError(`نمی‌شه تو فاز ${this.phase} حاکم رو تعیین کرد`);
+    }
+
+    const { hakemSeat, revealSequence } = dealToFindHakem(this._initialStartSeat, this.rng);
+    this.hakemSeat = hakemSeat;
+    this.phase = PHASES.HOKM_SELECTION;
+
+    return { hakemSeat, revealSequence };
+  }
+
+  // ==========================================================================
+  // فاز ۲: انتخاب خال حکم + پخش کامل
+  // ==========================================================================
+
+  /**
+   * حاکم خال حکم رو انتخاب می‌کنه. بلافاصله بعدش کارت‌های کامل پخش می‌شن
+   * و بازی وارد فاز PLAYING می‌شه. نفر شروع‌کننده‌ی اولین دست، خود حاکم است.
+   *
+   * @param {number} seat - seat کسی که داره خال رو انتخاب می‌کنه (باید حاکم باشه)
+   * @param {string} suit
+   */
+  chooseHokm(seat, suit) {
+    if (this.phase !== PHASES.HOKM_SELECTION) {
+      throw new GameStateError(`نمی‌شه تو فاز ${this.phase} خال حکم رو انتخاب کرد`);
+    }
+    if (seat !== this.hakemSeat) {
+      throw new HokmSelectionError('فقط حاکم می‌تونه خال حکم رو انتخاب کنه');
+    }
+
+    this.hokmSuit = selectHokmSuit(suit);
+
+    // پخش کامل ۱۳ کارت به هر بازیکن - پخش از نفر بعد از حاکم شروع می‌شه (قرارداد رایج)
+    const { hands } = dealFullHands(nextSeat(this.hakemSeat), this.rng);
+    this.hands = hands;
+
+    this.phase = PHASES.PLAYING;
+    this.turnSeat = this.hakemSeat; // حاکم اولین دست رو شروع می‌کنه
+    this.ledSuit = null;
+    this.currentTrick = [];
+
+    return { hokmSuit: this.hokmSuit, hands: this.hands, firstTurnSeat: this.turnSeat };
+  }
+
+  // ==========================================================================
+  // فاز ۳: بازی دست‌ها (tricks)
+  // ==========================================================================
+
+  /**
+   * یک بازیکن یک کارت بازی می‌کنه.
+   * @param {number} seat
+   * @param {object} card - باید دقیقاً همون object/id موجود در دست بازیکن باشه ({ id, rank, suit })
+   * @returns {{ trickComplete: boolean, trickWinnerSeat?: number, roundOver?: boolean, winningTeam?: number }}
+   */
+  playCard(seat, card) {
+    if (this.phase !== PHASES.PLAYING) {
+      throw new GameStateError(`نمی‌شه تو فاز ${this.phase} کارت بازی کرد`);
+    }
+    if (seat !== this.turnSeat) {
+      throw new InvalidMoveError(`نوبت seat ${seat} نیست - الان نوبت seat ${this.turnSeat}ه`);
+    }
+
+    const hand = this.hands[seat];
+    const cardInHand = hand.find((c) => c.id === card.id);
+    if (!cardInHand) {
+      throw new InvalidMoveError('این کارت تو دست بازیکن نیست');
+    }
+
+    // اعتبارسنجی قانون فالو کردن خال
+    isValidPlay(hand, cardInHand, this.ledSuit);
+
+    // حذف کارت از دست بازیکن
+    this.hands[seat] = hand.filter((c) => c.id !== card.id);
+
+    // اگه اولین کارت این دسته، خال شروع‌کننده رو ثبت کن
+    if (this.currentTrick.length === 0) {
+      this.ledSuit = cardInHand.suit;
+    }
+
+    this.currentTrick.push({ seat, card: cardInHand });
+
+    // دست هنوز کامل نشده - نوبت رو به نفر بعدی بده
+    if (this.currentTrick.length < PLAYERS_COUNT) {
+      this.turnSeat = nextSeat(seat);
+      return { trickComplete: false };
+    }
+
+    // دست کامل شد - برنده رو مشخص کن
+    return this._resolveTrick();
+  }
+
+  /**
+   * منطق داخلی: وقتی هر ۴ نفر کارت زدن، برنده‌ی دست رو تعیین می‌کنه،
+   * امتیاز رو آپدیت می‌کنه، و یا دور بعدی رو شروع می‌کنه یا دور رو تموم می‌کنه.
+   * @private
+   */
+  _resolveTrick() {
+    const { winningSeat, winningCard } = determineTrickWinner(this.currentTrick, this.hokmSuit);
+
+    this.trickHistory.push({
+      plays: this.currentTrick,
+      winningSeat,
+      winningCard,
+      ledSuit: this.ledSuit,
+    });
+
+    this.scoreState = recordTrickWin(this.scoreState, winningSeat);
+
+    const roundStatus = checkRoundOver(this.scoreState);
+
+    // ریست دست جاری برای دست بعدی
+    this.currentTrick = [];
+    this.ledSuit = null;
+
+    if (roundStatus.isOver) {
+      this.phase = PHASES.ROUND_OVER;
+      this.turnSeat = null;
+      this.roundResult = {
+        winningTeam: roundStatus.winningTeam,
+        reason: roundStatus.reason,
+        tricksWon: this.scoreState.tricksWon,
+        hakemSeat: this.hakemSeat,
+        hokmSuit: this.hokmSuit,
+      };
+
+      return {
+        trickComplete: true,
+        trickWinnerSeat: winningSeat,
+        roundOver: true,
+        winningTeam: roundStatus.winningTeam,
+      };
+    }
+
+    // برنده‌ی دست، شروع‌کننده‌ی دست بعدیه
+    this.turnSeat = winningSeat;
+
+    return { trickComplete: true, trickWinnerSeat: winningSeat, roundOver: false };
+  }
+
+  // ==========================================================================
+  // خروجی / snapshot
+  // ==========================================================================
+
+  /**
+   * snapshot کامل و قابل serialize از state جاری (برای ذخیره در Redis یا ارسال به کلاینت)
+   */
+  toJSON() {
+    return {
+      phase: this.phase,
+      hakemSeat: this.hakemSeat,
+      hokmSuit: this.hokmSuit,
+      hands: this.hands,
+      currentTrick: this.currentTrick,
+      ledSuit: this.ledSuit,
+      turnSeat: this.turnSeat,
+      scoreState: this.scoreState,
+      trickHistory: this.trickHistory,
+      roundResult: this.roundResult,
+    };
+  }
+
+  /**
+   * بازسازی یک instance از یک snapshot ذخیره‌شده (مثلاً از Redis)
+   */
+  static fromJSON(data, options = {}) {
+    const engine = new HokmRoundEngine(options);
+    Object.assign(engine, {
+      phase: data.phase,
+      hakemSeat: data.hakemSeat,
+      hokmSuit: data.hokmSuit,
+      hands: data.hands,
+      currentTrick: data.currentTrick,
+      ledSuit: data.ledSuit,
+      turnSeat: data.turnSeat,
+      scoreState: data.scoreState,
+      trickHistory: data.trickHistory,
+      roundResult: data.roundResult,
+    });
+    return engine;
+  }
+
+  /**
+   * دید بازیکن از بازی: فقط دست خودش کامل، دست بقیه فقط تعداد کارت (برای جلوگیری از تقلب سمت کلاینت)
+   * @param {number} viewerSeat
+   */
+  getPlayerView(viewerSeat) {
+    const handsView = {};
+    for (let seat = 0; seat < PLAYERS_COUNT; seat += 1) {
+      if (seat === viewerSeat) {
+        handsView[seat] = this.hands ? this.hands[seat] : [];
+      } else {
+        handsView[seat] = this.hands ? { cardCount: this.hands[seat].length } : { cardCount: 0 };
+      }
+    }
+
+    return {
+      phase: this.phase,
+      hakemSeat: this.hakemSeat,
+      hokmSuit: this.hokmSuit,
+      hands: handsView,
+      currentTrick: this.currentTrick,
+      ledSuit: this.ledSuit,
+      turnSeat: this.turnSeat,
+      scoreState: this.scoreState,
+      roundResult: this.roundResult,
+      yourTeam: TEAM_OF_SEAT[viewerSeat],
+    };
+  }
+}
+
+module.exports = {
+  HokmRoundEngine,
+  PHASES,
+  GameStateError,
+};

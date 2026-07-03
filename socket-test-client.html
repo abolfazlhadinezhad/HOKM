@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <title>تست اتصال Socket.IO</title>
+  <style>
+    body { font-family: Tahoma, sans-serif; padding: 2rem; background: #1a1a2e; color: #eee; }
+    button { padding: 0.5rem 1rem; font-size: 1rem; cursor: pointer; margin-left: 0.5rem; }
+    #log { margin-top: 1rem; background: #16213e; padding: 1rem; border-radius: 8px; height: 300px; overflow-y: auto; }
+    .status { font-weight: bold; }
+    .connected { color: #4ade80; }
+    .disconnected { color: #f87171; }
+  </style>
+</head>
+<body>
+  <h1>🃏 تست اتصال Socket.IO - پلتفرم حکم</h1>
+  <p>وضعیت: <span id="status" class="status disconnected">قطع</span></p>
+  <button id="sendBtn">فرستادن پیام تست</button>
+  <div id="log"></div>
+
+  <!-- اگه سرور رو با پورت دیگه‌ای اجرا کردی، این آدرس رو عوض کن -->
+  <script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script>
+  <script>
+    const socket = io('http://localhost:3000');
+    const statusEl = document.getElementById('status');
+    const logEl = document.getElementById('log');
+
+    function log(msg) {
+      const p = document.createElement('p');
+      p.textContent = `[${new Date().toLocaleTimeString('fa-IR')}] ${msg}`;
+      logEl.prepend(p);
+    }
+
+    socket.on('connect', () => {
+      statusEl.textContent = 'وصل شد ✅';
+      statusEl.className = 'status connected';
+      log(`وصل شد. Socket ID: ${socket.id}`);
+    });
+
+    socket.on('disconnect', () => {
+      statusEl.textContent = 'قطع';
+      statusEl.className = 'status disconnected';
+      log('اتصال قطع شد.');
+    });
+
+    socket.on('pong_test', (data) => {
+      log(`پاسخ از سرور: ${JSON.stringify(data)}`);
+    });
+
+    document.getElementById('sendBtn').addEventListener('click', () => {
+      const payload = { message: 'سلام از کلاینت تستی!', sentAt: new Date().toISOString() };
+      socket.emit('ping_test', payload);
+      log(`پیام فرستاده شد: ${JSON.stringify(payload)}`);
+    });
+  </script>
+</body>
+</html>

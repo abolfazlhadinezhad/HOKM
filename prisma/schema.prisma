@@ -1,0 +1,498 @@
+// ============================================================================
+// Schema پلتفرم بازی‌های کارتی پاسور (حکم و بازی‌های دیگر)
+// فاز ۱ - طراحی دیتابیس
+// ============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum GameType {
+  HOKM
+  HAFT_KHABIS
+  BLUFF
+  SHELEM
+  ROMMY
+}
+
+enum GamePlayerCount {
+  TWO
+  THREE
+  FOUR
+}
+
+enum GameMode {
+  CASUAL // بازی سریع
+  RANKED // رنک‌دار
+  PRIVATE // خصوصی با دعوت
+  AI // در برابر ربات
+}
+
+enum GameSessionStatus {
+  WAITING // منتظر بازیکن
+  IN_PROGRESS // در حال بازی
+  FINISHED // تمام‌شده
+  ABANDONED // رهاشده / قطعی
+}
+
+enum RankTier {
+  BRONZE // برنزی
+  SILVER // نقره‌ای
+  GOLD // طلایی
+  DIAMOND // الماس
+  MASTER // استاد
+}
+
+enum CurrencyType {
+  COIN // سکه (Soft Currency)
+  GEM // الماس (Hard Currency)
+}
+
+enum TransactionType {
+  EARN_DAILY_LOGIN // جایزه‌ی روزانه
+  EARN_MATCH_REWARD // پاداش بازی
+  EARN_AD_REWARD // تبلیغ پاداشی
+  EARN_QUEST // چالش روزانه/هفتگی
+  EARN_REFERRAL // دعوت دوستان
+  PURCHASE_IAP // خرید با پول واقعی
+  SPEND_SHOP // خرید آیتم شاپ
+  SPEND_RANKED_ENTRY // ورودی بازی رنک
+  SPEND_GEM_TO_COIN // تبدیل الماس به سکه
+  ADMIN_ADJUSTMENT // اصلاح دستی توسط ادمین
+}
+
+enum ShopItemCategory {
+  CARD_BACK // پشت کارت
+  TABLE_THEME // تم میز
+  BACKGROUND // پس‌زمینه
+  AVATAR_FRAME // قاب آواتار
+  AVATAR // آواتار
+  USERNAME_COLOR // رنگ اسم کاربری
+  EMOTE // استیکر / متن آماده
+  SOUND_EFFECT // افکت صدا
+  WIN_ANIMATION // انیمیشن بردن
+}
+
+enum ClanRole {
+  LEADER // رهبر
+  DEPUTY // معاون
+  MEMBER // عضو عادی
+}
+
+enum FriendRequestStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  BLOCKED
+}
+
+// ============================================================================
+// USER & PROFILE
+// ============================================================================
+
+model User {
+  id           String   @id @default(uuid())
+  phoneNumber  String   @unique // شماره موبایل - برای OTP
+  username     String   @unique
+  passwordHash String? // در صورت وجود ورود با رمز (اختیاری، اکثراً OTP)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  lastLoginAt  DateTime?
+  isActive     Boolean  @default(true)
+  isBanned     Boolean  @default(false)
+  banReason    String?
+
+  // روابط
+  profile          Profile?
+  currencyWallet   CurrencyWallet?
+  transactions     CurrencyTransaction[]
+  ranks            UserRank[]
+  gameParticipants GameParticipant[]
+  gameResults      GameResultPlayer[]
+  inventory        UserInventoryItem[]
+  achievements     UserAchievement[]
+
+  // کلن
+  clanMembership ClanMember?
+
+  // دوستی - هر دو طرف رابطه
+  sentFriendRequests     FriendRequest[] @relation("SentFriendRequests")
+  receivedFriendRequests FriendRequest[] @relation("ReceivedFriendRequests")
+  friendsInitiated       Friendship[]    @relation("FriendshipUserA")
+  friendsReceived        Friendship[]    @relation("FriendshipUserB")
+
+  // گزارش‌ها
+  reportsFiled    Report[] @relation("ReporterUser")
+  reportsReceived Report[] @relation("ReportedUser")
+
+  otpCodes OtpCode[]
+
+  @@index([phoneNumber])
+  @@index([username])
+}
+
+model OtpCode {
+  id        String   @id @default(uuid())
+  userId    String?
+  phoneNumber String
+  code      String
+  expiresAt DateTime
+  isUsed    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([phoneNumber, code])
+}
+
+model Profile {
+  id               String  @id @default(uuid())
+  userId           String  @unique
+  displayName      String?
+  avatarUrl        String? // می‌تونه لینک آیتم شاپ فعال باشه یا آواتار پیش‌فرض
+  activeAvatarFrameItemId String? // آیتم قاب آواتار فعال (از شاپ)
+  activeCardBackItemId    String? // طرح پشت کارت فعال
+  activeTableThemeItemId  String? // تم میز فعال
+  activeBackgroundItemId  String? // پس‌زمینه فعال
+  activeUsernameColorItemId String? // رنگ اسم فعال
+  bio              String?
+  countryCode      String  @default("IR")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// ============================================================================
+// GAME / GAME SESSION
+// ============================================================================
+
+model GameSession {
+  id           String             @id @default(uuid())
+  gameType     GameType
+  playerCount  GamePlayerCount
+  mode         GameMode
+  status       GameSessionStatus  @default(WAITING)
+  ruleSetJson  Json? // تنظیمات قوانین سفارشی (نسخه‌ی منطقه‌ای و...)
+  inviteCode   String?            @unique // برای بازی خصوصی
+  startedAt    DateTime?
+  endedAt      DateTime?
+  createdAt    DateTime           @default(now())
+
+  // اگه مربوط به نبرد کلن باشه
+  clanWarId String?
+  clanWar   ClanWar? @relation(fields: [clanWarId], references: [id])
+
+  participants GameParticipant[]
+  result       GameResult?
+  replay       GameReplay?
+
+  @@index([gameType, status])
+  @@index([inviteCode])
+}
+
+model GameParticipant {
+  id            String   @id @default(uuid())
+  gameSessionId String
+  userId        String? // null یعنی این جایگاه رباته
+  isBot         Boolean  @default(false)
+  botDifficulty String? // "EASY" | "MEDIUM" | "HARD" - فقط اگه isBot
+  seatPosition  Int // موقعیت روی میز (۰-based)
+  isSpectator   Boolean  @default(false)
+  joinedAt      DateTime @default(now())
+  leftAt        DateTime?
+
+  gameSession GameSession @relation(fields: [gameSessionId], references: [id], onDelete: Cascade)
+  user        User?       @relation(fields: [userId], references: [id])
+
+  @@unique([gameSessionId, seatPosition])
+  @@index([userId])
+}
+
+model GameResult {
+  id            String   @id @default(uuid())
+  gameSessionId String   @unique
+  gameType      GameType
+  winningTeam   Int? // برای بازی‌های تیمی مثل حکم (۰ یا ۱)
+  finalScoreJson Json // امتیاز نهایی هر بازیکن/تیم
+  durationSeconds Int?
+  createdAt     DateTime @default(now())
+
+  gameSession GameSession         @relation(fields: [gameSessionId], references: [id], onDelete: Cascade)
+  players     GameResultPlayer[]
+
+  @@index([gameType])
+}
+
+model GameResultPlayer {
+  id            String  @id @default(uuid())
+  gameResultId  String
+  userId        String
+  team          Int? // ۰ یا ۱ برای بازی‌های تیمی
+  isWinner      Boolean
+  scoreEarned   Int // امتیاز کسب‌شده در همین بازی (برای آمار)
+  eloChange     Int? // تغییر امتیاز ELO (اگه رنک‌دار بوده)
+
+  gameResult GameResult @relation(fields: [gameResultId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([gameResultId])
+}
+
+model GameReplay {
+  id            String   @id @default(uuid())
+  gameSessionId String   @unique
+  eventsJson    Json // لیست کامل رویدادهای بازی برای پخش مجدد
+  createdAt     DateTime @default(now())
+
+  gameSession GameSession @relation(fields: [gameSessionId], references: [id], onDelete: Cascade)
+}
+
+// ============================================================================
+// RANK / SEASON
+// ============================================================================
+
+model Season {
+  id        String   @id @default(uuid())
+  name      String // مثلاً "فصل ۱ - بهار ۱۴۰۴"
+  startDate DateTime
+  endDate   DateTime
+  isActive  Boolean  @default(false)
+
+  userRanks UserRank[]
+
+  @@index([isActive])
+}
+
+model UserRank {
+  id          String   @id @default(uuid())
+  userId      String
+  seasonId    String
+  gameType    GameType // رنک می‌تونه جدا برای هر بازی باشه
+  eloScore    Int      @default(1000)
+  tier        RankTier @default(BRONZE)
+  gamesPlayed Int      @default(0)
+  gamesWon    Int      @default(0)
+  updatedAt   DateTime @updatedAt
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  season Season @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, seasonId, gameType])
+  @@index([seasonId, gameType, eloScore])
+}
+
+// ============================================================================
+// CURRENCY / ECONOMY
+// ============================================================================
+
+model CurrencyWallet {
+  id         String   @id @default(uuid())
+  userId     String   @unique
+  coinBalance Int     @default(0)
+  gemBalance  Int     @default(0)
+  updatedAt  DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model CurrencyTransaction {
+  id            String           @id @default(uuid())
+  userId        String
+  currencyType  CurrencyType
+  amount        Int // مثبت برای واریز، منفی برای برداشت
+  type          TransactionType
+  balanceAfter  Int // موجودی بعد از این تراکنش (برای audit)
+  metadataJson  Json? // جزئیات اضافه (مثلاً shopItemId یا gameSessionId مربوطه)
+  createdAt     DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([type])
+}
+
+// ============================================================================
+// SHOP / INVENTORY
+// ============================================================================
+
+model ShopItem {
+  id              String           @id @default(uuid())
+  name            String
+  description     String?
+  category        ShopItemCategory
+  priceCoin       Int? // null یعنی فقط با الماس قابل خریده
+  priceGem        Int? // null یعنی فقط با سکه قابل خریده
+  imageUrl        String?
+  isActive        Boolean          @default(true)
+  isLimitedTime   Boolean          @default(false)
+  availableFrom   DateTime?
+  availableUntil  DateTime?
+  createdAt       DateTime         @default(now())
+
+  inventoryEntries UserInventoryItem[]
+
+  @@index([category, isActive])
+}
+
+model UserInventoryItem {
+  id          String   @id @default(uuid())
+  userId      String
+  shopItemId  String
+  acquiredAt  DateTime @default(now())
+  source      String? // "PURCHASE" | "ACHIEVEMENT_REWARD" | "BATTLE_PASS" | ...
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  shopItem ShopItem @relation(fields: [shopItemId], references: [id])
+
+  @@unique([userId, shopItemId])
+  @@index([userId])
+}
+
+// ============================================================================
+// CLAN
+// ============================================================================
+
+model Clan {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  tag         String   @unique // مخفف کوتاه کلن
+  description String?
+  avatarUrl   String?
+  capacity    Int      @default(50)
+  createdAt   DateTime @default(now())
+
+  members       ClanMember[]
+  warsAsClanA   ClanWar[]    @relation("ClanWarClanA")
+  warsAsClanB   ClanWar[]    @relation("ClanWarClanB")
+
+  @@index([name])
+}
+
+model ClanMember {
+  id       String   @id @default(uuid())
+  clanId   String
+  userId   String   @unique // هر کاربر فقط عضو یک کلن
+  role     ClanRole @default(MEMBER)
+  joinedAt DateTime @default(now())
+
+  clan Clan @relation(fields: [clanId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([clanId])
+}
+
+model ClanWar {
+  id           String   @id @default(uuid())
+  clanAId      String
+  clanBId      String
+  startAt      DateTime
+  endAt        DateTime
+  clanAScore   Int      @default(0)
+  clanBScore   Int      @default(0)
+  winnerClanId String?
+  createdAt    DateTime @default(now())
+
+  clanA        Clan          @relation("ClanWarClanA", fields: [clanAId], references: [id])
+  clanB        Clan          @relation("ClanWarClanB", fields: [clanBId], references: [id])
+  gameSessions GameSession[]
+
+  @@index([startAt, endAt])
+}
+
+// ============================================================================
+// FRIEND SYSTEM
+// ============================================================================
+
+model FriendRequest {
+  id         String               @id @default(uuid())
+  senderId   String
+  receiverId String
+  status     FriendRequestStatus  @default(PENDING)
+  createdAt  DateTime             @default(now())
+  respondedAt DateTime?
+
+  sender   User @relation("SentFriendRequests", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver User @relation("ReceivedFriendRequests", fields: [receiverId], references: [id], onDelete: Cascade)
+
+  @@unique([senderId, receiverId])
+  @@index([receiverId, status])
+}
+
+// رابطه‌ی دوستی نهایی (پس از قبول درخواست) - برای کوئری سریع لیست دوستان
+model Friendship {
+  id        String   @id @default(uuid())
+  userAId   String
+  userBId   String
+  createdAt DateTime @default(now())
+
+  userA User @relation("FriendshipUserA", fields: [userAId], references: [id], onDelete: Cascade)
+  userB User @relation("FriendshipUserB", fields: [userBId], references: [id], onDelete: Cascade)
+
+  @@unique([userAId, userBId])
+  @@index([userAId])
+  @@index([userBId])
+}
+
+// ============================================================================
+// ACHIEVEMENTS
+// ============================================================================
+
+model Achievement {
+  id           String   @id @default(uuid())
+  key          String   @unique // مثلاً "WIN_100_HOKM"
+  title        String
+  description  String?
+  iconUrl      String?
+  targetValue  Int // مثلاً ۱۰۰ برای "۱۰۰ بازی حکم بردن"
+  rewardCoin   Int      @default(0)
+  rewardGem    Int      @default(0)
+  createdAt    DateTime @default(now())
+
+  userAchievements UserAchievement[]
+}
+
+model UserAchievement {
+  id            String    @id @default(uuid())
+  userId        String
+  achievementId String
+  progress      Int       @default(0)
+  isCompleted   Boolean   @default(false)
+  completedAt   DateTime?
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  achievement Achievement @relation(fields: [achievementId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, achievementId])
+  @@index([userId])
+}
+
+// ============================================================================
+// REPORTING / MODERATION
+// ============================================================================
+
+model Report {
+  id           String   @id @default(uuid())
+  reporterId   String
+  reportedId   String
+  reason       String
+  details      String?
+  gameSessionId String? // اگه مربوط به یه بازی خاص باشه
+  status       String   @default("PENDING") // PENDING | REVIEWED | ACTION_TAKEN | DISMISSED
+  createdAt    DateTime @default(now())
+
+  reporter User @relation("ReporterUser", fields: [reporterId], references: [id])
+  reported User @relation("ReportedUser", fields: [reportedId], references: [id])
+
+  @@index([reportedId, status])
+}
