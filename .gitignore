@@ -1,3 +1,26 @@
 node_modules/
 .env
 *.log
+
+# Android
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/caches/
+android/.idea/libraries/
+android/.idea/modules.xml
+android/.idea/workspace.xml
+android/.idea/navEditor.xml
+android/.idea/assetWizardSettings.xml
+android/*.iml
+android/**/*.iml
+android/.DS_Store
+android/captures/
+android/.externalNativeBuild/
+android/.cxx/
+android/**/*.apk
+android/**/*.aab
+android/**/*.jks
+android/**/*.keystore
+android/.kotlin/

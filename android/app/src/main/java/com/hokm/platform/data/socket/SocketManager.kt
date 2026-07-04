@@ -57,7 +57,7 @@ class SocketManager(private val tokenManager: TokenManager) {
         }
 
         val options = IO.Options.builder()
-            .setAuth(JSONObject().put("token", token))
+            .setAuth(mapOf("token" to token))
             .setReconnection(true)
             .setReconnectionAttempts(10)
             .setReconnectionDelay(1000)
@@ -306,7 +306,7 @@ class SocketManager(private val tokenManager: TokenManager) {
         val map = mutableMapOf<String, Any?>()
         val keys = json.keys()
         while (keys.hasNext()) {
-            val key = keys.next()
+            val key = keys.next() as String
             val value = json.get(key)
             map[key] = when (value) {
                 is JSONObject -> jsonToMap(value)

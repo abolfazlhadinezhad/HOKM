@@ -6,20 +6,21 @@ plugins {
 
 android {
     namespace = "com.hokm.platform"
-    compileSdk = 34
+    compileSdk = 35
+    buildToolsVersion = "36.1.0"
 
     defaultConfig {
         applicationId = "com.hokm.platform"
         minSdk = 26
-        targetSdk = 34
+        targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Backend server URL — override via BuildConfig or local.properties
-        buildConfigField("String", "BASE_URL", "\"http://10.0.2.2:3000/api\"")
-        buildConfigField("String", "SOCKET_URL", "\"http://10.0.2.2:3000\"")
+        buildConfigField("String", "BASE_URL", "\"http://192.168.1.105:3000/api/\"")
+        buildConfigField("String", "SOCKET_URL", "\"http://192.168.1.105:3000\"")
     }
 
     buildTypes {
