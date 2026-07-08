@@ -1,7 +1,12 @@
 package com.hokm.platform.ui.game
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,21 +18,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,7 +42,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.hokm.platform.domain.Card
 import com.hokm.platform.domain.Suit
 
 @Composable
@@ -47,6 +51,8 @@ fun GameScreen(
     viewModel: GameViewModel = viewModel(),
 ) {
     val gameState by viewModel.gameState.collectAsState()
+    var collectingToward by remember { mutableStateOf<Int?>(null) }
+    var transientError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(roomId) {
         viewModel.connectToGame(roomId)
@@ -56,360 +62,299 @@ fun GameScreen(
         onDispose { viewModel.disconnect() }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        // Phase & Score header
-        GameHeader(
-            phase = gameState?.phase,
-            scoreState = gameState?.scoreState,
-            isMyTurn = gameState?.isMyTurn == true,
-            yourSeat = gameState?.yourSeat ?: -1,
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Opponent area (simplified - showing seat info)
-        OpponentArea(
-            seats = gameState?.seats ?: emptyList(),
-            yourSeat = gameState?.yourSeat ?: -1,
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Current trick (cards on table)
-        CurrentTrickArea(
-            cards = gameState?.currentTrick ?: emptyList(),
-            yourSeat = gameState?.yourSeat ?: -1,
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Hokm selection buttons (if hakem and in HOKM_SELECTION phase)
-        if (gameState?.phase == "HOKM_SELECTION" && gameState?.isHakem == true) {
-            HokmSelectionRow(onChooseHokm = { suit -> viewModel.chooseHokm(suit) })
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-
-        // Player's hand
-        Text(
-            text = "دست شما",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        PlayerHand(
-            cards = gameState?.hand ?: emptyList(),
-            isMyTurn = gameState?.isMyTurn == true,
-            onCardClick = { cardId -> viewModel.playCard(cardId) },
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        OutlinedButton(
-            onClick = {
-                viewModel.leaveGame()
-                onLeaveGame()
-            },
-            modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.outlinedButtonColors(
-                contentColor = MaterialTheme.colorScheme.error,
-            ),
-        ) {
-            Text("ترک بازی")
+    // وقتی سرور برنده‌ی دست رو اعلام کرد، چند صد میلی‌ثانیه کارت‌ها رو به سمت اون صندلی جمع کن
+    // قبل از این‌که game:state بعدی (با دست خالی‌شده‌ی روی میز) بشینه جای این انیمیشن.
+    LaunchedEffect(Unit) {
+        viewModel.trickResult.collect { event ->
+            collectingToward = event.winningSeat
+            kotlinx.coroutines.delay(420)
+            collectingToward = null
         }
     }
-}
 
-@Composable
-private fun GameHeader(
-    phase: String?,
-    scoreState: com.hokm.platform.domain.ScoreState?,
-    isMyTurn: Boolean,
-    yourSeat: Int,
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(12.dp),
-    ) {
-        // Phase indicator
-        Text(
-            text = when (phase) {
-                "HAKEM_SELECTION" -> "انتخاب حاکم"
-                "HOKM_SELECTION" -> "انتخاب خال حکم"
-                "PLAYING" -> "مرحله بازی"
-                "ROUND_OVER" -> "پایان دور"
-                else -> "در انتظار..."
-            },
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.primary,
-        )
+    LaunchedEffect(Unit) {
+        viewModel.errorMessage.collect { message ->
+            transientError = message
+            kotlinx.coroutines.delay(2200)
+            transientError = null
+        }
+    }
 
-        if (isMyTurn) {
-            Text(
-                text = "نوبت شما!",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.secondary,
-                fontWeight = FontWeight.Bold,
+    val state = gameState
+    val yourSeat = state?.yourSeat ?: -1
+
+    fun relativeSeatOf(seat: Int): Int {
+        if (yourSeat < 0) return seat
+        return ((seat - yourSeat) + 4) % 4
+    }
+
+    FeltTableBackground(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            GameHeaderBar(
+                phase = state?.phase,
+                hokmSuit = state?.hokmSuit,
+                scoreState = state?.scoreState,
+                isMyTurn = state?.isMyTurn == true,
+                onLeave = {
+                    viewModel.leaveGame()
+                    onLeaveGame()
+                },
             )
-        }
 
-        // Score display
-        scoreState?.let { score ->
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(24.dp),
-            ) {
-                ScoreChip(label = "تیم ۱", value = score.tricksWon.getOrElse(0) { 0 })
-                ScoreChip(label = "تیم ۲", value = score.tricksWon.getOrElse(1) { 0 })
-                ScoreChip(label = "دست", value = score.tricksPlayed)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ScoreChip(label: String, value: Int) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = value.toString(),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-        )
-    }
-}
-
-@Composable
-private fun OpponentArea(
-    seats: List<com.hokm.platform.domain.SeatView>,
-    yourSeat: Int,
-) {
-    val opponents = seats.filter { it.seat != yourSeat }
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-    ) {
-        opponents.forEach { seat ->
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Box(
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                // صندلی روبه‌رو (بالا)
+                val topSeatView = state?.seats?.firstOrNull { relativeSeatOf(it.seat) == 2 }
+                OpponentPod(
+                    seatLabel = ((topSeatView?.seat ?: 0) + 1).toString(),
+                    username = topSeatView?.username,
+                    cardCount = topSeatView?.cardCount ?: 0,
+                    isHakem = topSeatView?.isHakem == true,
+                    isTurn = state?.turnSeat == topSeatView?.seat && state?.phase == "PLAYING",
                     modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                    contentAlignment = Alignment.Center,
+                        .align(Alignment.TopCenter)
+                        .padding(top = 8.dp),
+                )
+
+                // صندلی چپ
+                val leftSeatView = state?.seats?.firstOrNull { relativeSeatOf(it.seat) == 3 }
+                OpponentPod(
+                    seatLabel = ((leftSeatView?.seat ?: 0) + 1).toString(),
+                    username = leftSeatView?.username,
+                    cardCount = leftSeatView?.cardCount ?: 0,
+                    isHakem = leftSeatView?.isHakem == true,
+                    isTurn = state?.turnSeat == leftSeatView?.seat && state?.phase == "PLAYING",
+                    horizontal = true,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 8.dp),
+                )
+
+                // صندلی راست
+                val rightSeatView = state?.seats?.firstOrNull { relativeSeatOf(it.seat) == 1 }
+                OpponentPod(
+                    seatLabel = ((rightSeatView?.seat ?: 0) + 1).toString(),
+                    username = rightSeatView?.username,
+                    cardCount = rightSeatView?.cardCount ?: 0,
+                    isHakem = rightSeatView?.isHakem == true,
+                    isTurn = state?.turnSeat == rightSeatView?.seat && state?.phase == "PLAYING",
+                    horizontal = true,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 8.dp),
+                )
+
+                // وسط میز: کارت‌های دست جاری
+                Box(modifier = Modifier.align(Alignment.Center)) {
+                    if (state?.currentTrick.isNullOrEmpty() && collectingToward == null) {
+                        EmptyTrickHint()
+                    }
+                    TrickArea(
+                        cards = state?.currentTrick ?: emptyList(),
+                        relativeSeatOf = ::relativeSeatOf,
+                        collectingToward = collectingToward,
+                    )
+                }
+
+                // بج نوبت شما، پایین‌تر از مرکز
+                if (state?.isMyTurn == true) {
+                    Text(
+                        text = "نوبت شماست",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.secondary,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 130.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.Black.copy(alpha = 0.35f))
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                    )
+                }
+
+                // پیام خطای گذرا (مثلاً باید از خال درخواستی بازی کنی)
+                AnimatedVisibility(
+                    visible = transientError != null,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 170.dp),
+                    enter = fadeIn() + slideInVertically(animationSpec = tween(200)) { it / 2 },
+                    exit = fadeOut() + slideOutVertically(animationSpec = tween(200)) { it / 2 },
                 ) {
                     Text(
-                        text = "${seat.seat + 1}",
-                        fontSize = 18.sp,
-                    )
-                }
-                Text(
-                    text = seat.username ?: "??",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (seat.isHakem) {
-                    Text(
-                        text = "حاکم",
+                        text = transientError ?: "",
+                        color = Color.White,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.error.copy(alpha = 0.9f))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
                     )
                 }
             }
+
+            // ردیف دست بازیکن + دکمه‌های انتخاب حکم (اگه لازم باشه)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (state?.phase == "HOKM_SELECTION" && state.isHakem) {
+                    HokmSelectionRow(onChooseHokm = { suit -> viewModel.chooseHokm(suit) })
+                    Spacer(modifier = Modifier.height(8.dp))
+                } else if (state?.phase == "HOKM_SELECTION") {
+                    val hakemName = state.seats.firstOrNull { it.seat == state.hakemSeat }?.username ?: "حاکم"
+                    Text(
+                        text = "منتظر انتخاب خال حکم توسط $hakemName ...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                }
+
+                PlayerHandArc(
+                    cards = state?.hand ?: emptyList(),
+                    playableIds = state?.playableCardIds() ?: emptySet(),
+                    isMyTurn = state?.isMyTurn == true,
+                    onCardClick = { cardId -> viewModel.playCard(cardId) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(110.dp),
+                )
+
+                Spacer(modifier = Modifier.height(4.dp))
+            }
+        }
+
+        // پوشش پایان دور - سرور خودش با game:state بعدی این رو کنار می‌ذاره (شروع دور جدید)
+        state?.roundResult?.let { result ->
+            RoundOverOverlay(result = result, yourTeam = state.yourTeam)
         }
     }
 }
 
 @Composable
-private fun CurrentTrickArea(
-    cards: List<com.hokm.platform.domain.TrickCard>,
-    yourSeat: Int,
+private fun GameHeaderBar(
+    phase: String?,
+    hokmSuit: String?,
+    scoreState: com.hokm.platform.domain.ScoreState?,
+    isMyTurn: Boolean,
+    onLeave: () -> Unit,
 ) {
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(120.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .background(Color.Black.copy(alpha = 0.25f))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(
-            text = "روی میز",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        if (cards.isEmpty()) {
-            Text(
-                text = "هنوز کارتی بازی نشده",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+        IconButton(onClick = onLeave) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+                contentDescription = "ترک بازی",
+                tint = MaterialTheme.colorScheme.error,
             )
-        } else {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                cards.forEach { trickCard ->
-                    MiniCard(
-                        card = trickCard.card,
-                        label = "Seat ${trickCard.seat}",
-                        isHighlighted = trickCard.seat == yourSeat,
+        }
+
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = phaseLabel(phase),
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            scoreState?.let { score ->
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Text(
+                        text = "تیم ما: ${score.tricksWon.getOrElse(0) { 0 }}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    Text(
+                        text = "تیم حریف: ${score.tricksWon.getOrElse(1) { 0 }}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onBackground,
                     )
                 }
             }
         }
-    }
-}
 
-@Composable
-private fun MiniCard(card: Card, label: String, isHighlighted: Boolean) {
-    val suitColor = when (card.suit) {
-        Suit.HEARTS, Suit.DIAMONDS -> Color(0xFFDC2626)
-        Suit.SPADES, Suit.CLUBS -> Color(0xFF1E293B)
-    }
-
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 10.sp,
-        )
-        Box(
-            modifier = Modifier
-                .size(44.dp, 60.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(if (isHighlighted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)
-                .border(
-                    width = if (isHighlighted) 2.dp else 1.dp,
-                    color = if (isHighlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                    shape = RoundedCornerShape(6.dp),
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = card.displayRank,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = suitColor,
-                )
-                Text(
-                    text = card.displaySuit,
-                    fontSize = 16.sp,
-                    color = suitColor,
-                )
-            }
+        val suit = hokmSuit?.let { runCatching { Suit.valueOf(it) }.getOrNull() }
+        if (suit != null) {
+            HokmBadge(suit = suit)
+        } else {
+            Spacer(modifier = Modifier.size(40.dp))
         }
     }
 }
 
-@Composable
-private fun PlayerHand(
-    cards: List<Card>,
-    isMyTurn: Boolean,
-    onCardClick: (String) -> Unit,
-) {
-    LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        items(cards) { card ->
-            CardView(
-                card = card,
-                enabled = isMyTurn,
-                onClick = { onCardClick(card.id) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun CardView(
-    card: Card,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    val suitColor = when (card.suit) {
-        Suit.HEARTS, Suit.DIAMONDS -> Color(0xFFDC2626)
-        Suit.SPADES, Suit.CLUBS -> Color(0xFF1E293B)
-    }
-
-    Box(
-        modifier = Modifier
-            .size(52.dp, 76.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .border(
-                width = 2.dp,
-                color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                shape = RoundedCornerShape(8.dp),
-            )
-            .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = card.displayRank,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = suitColor,
-            )
-            Text(
-                text = card.displaySuit,
-                fontSize = 20.sp,
-                color = suitColor,
-            )
-        }
-    }
+private fun phaseLabel(phase: String?): String = when (phase) {
+    "HAKEM_SELECTION" -> "تعیین حاکم"
+    "HOKM_SELECTION" -> "انتخاب خال حکم"
+    "PLAYING" -> "مرحله‌ی بازی"
+    "ROUND_OVER" -> "پایان دور"
+    else -> "در انتظار..."
 }
 
 @Composable
 private fun HokmSelectionRow(onChooseHokm: (String) -> Unit) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
-            text = "خال حکم را انتخاب کنید:",
+            text = "خال حکم را انتخاب کنید",
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = MaterialTheme.colorScheme.onBackground,
         )
         Spacer(modifier = Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(
-                "SPADES" to "\u2660",
-                "HEARTS" to "\u2665",
-                "DIAMONDS" to "\u2666",
-                "CLUBS" to "\u2663",
-            ).forEach { (suit, symbol) ->
-                Button(
-                    onClick = { onChooseHokm(suit) },
-                    modifier = Modifier.size(64.dp, 40.dp),
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Suit.entries.forEach { suit ->
+                val color = when (suit) {
+                    Suit.HEARTS, Suit.DIAMONDS -> Color(0xFFDC2626)
+                    Suit.SPADES, Suit.CLUBS -> Color(0xFF0F172A)
+                }
+                Box(
+                    modifier = Modifier
+                        .size(56.dp, 44.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.White)
+                        .clickable { onChooseHokm(suit.name) },
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Text(symbol, fontSize = 20.sp)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(text = suit.symbol, color = color, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun RoundOverOverlay(
+    result: com.hokm.platform.domain.RoundResult,
+    yourTeam: Int,
+) {
+    val youWon = result.winningTeam == yourTeam
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.6f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .clip(RoundedCornerShape(16.dp))
+                .background(MaterialTheme.colorScheme.surface)
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = if (youWon) "دور رو بردید! 🎉" else "دور رو باختید",
+                style = MaterialTheme.typography.headlineMedium,
+                color = if (youWon) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = "دست‌های برده: ${result.tricksWon.getOrElse(0) { 0 }} - ${result.tricksWon.getOrElse(1) { 0 }}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
         }
     }
 }

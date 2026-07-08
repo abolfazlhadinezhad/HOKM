@@ -21,8 +21,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
 
+data class TrickResultEvent(val winningSeat: Int)
+
 class SocketManager(private val tokenManager: TokenManager) {
     private var socket: Socket? = null
+    private val emitterScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main.immediate)
 
     // Connection state
     private val _isConnected = MutableStateFlow(false)
@@ -39,6 +42,11 @@ class SocketManager(private val tokenManager: TokenManager) {
     // Game started event
     private val _gameStarted = MutableSharedFlow<Boolean>()
     val gameStarted: SharedFlow<Boolean> = _gameStarted.asSharedFlow()
+
+    // Trick resolved (winner determined) - emitted right before the next game:state arrives,
+    // so the UI can play a "collect the trick" animation toward the winner's seat first
+    private val _trickResult = MutableSharedFlow<TrickResultEvent>()
+    val trickResult: SharedFlow<TrickResultEvent> = _trickResult.asSharedFlow()
 
     // Error events
     private val _errors = MutableSharedFlow<String>()
@@ -186,8 +194,9 @@ class SocketManager(private val tokenManager: TokenManager) {
 
         s.on(SocketEvents.GAME_TRICK_RESULT) { args ->
             val data = args.firstOrNull() as? JSONObject
-            val winningSeat = data?.optInt("winningSeat") ?: -1
+            val winningSeat = data?.optInt("winningSeat", -1) ?: -1
             Log.d(TAG, "Trick won by seat $winningSeat")
+            coroutineScopeEmit(_trickResult, TrickResultEvent(winningSeat))
         }
 
         s.on(SocketEvents.GAME_ROUND_OVER) { args ->
@@ -239,7 +248,8 @@ class SocketManager(private val tokenManager: TokenManager) {
     private fun parseGameState(data: JSONObject) {
         try {
             val stateMap = jsonToMap(data)
-            val state = stateMap.toGameState(yourSeat = currentSeat)
+            val usernames = _roomState.value?.seats?.associate { it.seat to it.username } ?: emptyMap()
+            val state = stateMap.toGameState(yourSeat = currentSeat, usernames = usernames)
             _gameState.value = state
         } catch (e: Exception) {
             Log.e(TAG, "Failed to parse game state: ${e.message}")
@@ -316,6 +326,10 @@ class SocketManager(private val tokenManager: TokenManager) {
             }
         }
         return map
+    }
+
+    private fun <T> coroutineScopeEmit(flow: MutableSharedFlow<T>, value: T) {
+        emitterScope.launch { flow.emit(value) }
     }
 
     private fun jsonToList(array: JSONArray): List<Any?> {
