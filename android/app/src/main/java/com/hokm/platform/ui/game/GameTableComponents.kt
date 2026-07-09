@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,7 +37,7 @@ import com.hokm.platform.domain.Suit
  * و یک سایه‌ی تیره‌ی دور لبه برای حس عمق (پرسپکتیو ساده‌ی نوری، بدون نیاز به موتور سه‌بعدی واقعی).
  */
 @Composable
-fun FeltTableBackground(modifier: Modifier = Modifier, content: @Composable Box.() -> Unit) {
+fun FeltTableBackground(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Box(
         modifier = modifier
             .fillMaxSize()

@@ -66,12 +66,14 @@ function handleSocket(socket, io) {
   // Room Events
   // =========================================================================
 
-  socket.on('room:create', async (data) => {
+  socket.on('room:create', async (data, callback) => {
     try {
       // Check if user is already in a room
       const existing = roomManager.getSession(socket.id);
       if (existing) {
-        return emitError(socket, 'You are already in a room. Leave first.', 'ALREADY_IN_ROOM');
+        emitError(socket, 'You are already in a room. Leave first.', 'ALREADY_IN_ROOM');
+        if (typeof callback === 'function') callback({ error: 'You are already in a room. Leave first.' });
+        return;
       }
 
       const mode = data?.mode || 'CASUAL';
@@ -85,16 +87,24 @@ function handleSocket(socket, io) {
       socket.join(room.id);
 
       socket.emit('room:state', { room, yourSeat: 0 });
+
+      // Android/iOS clients wait on the ack for createRoom(); without this the
+      // suspendCancellableCoroutine on the client hangs forever and the UI
+      // never navigates to the room screen.
+      if (typeof callback === 'function') callback({ roomId: room.id });
     } catch (err) {
       emitError(socket, err.message, 'CREATE_ROOM_FAILED');
+      if (typeof callback === 'function') callback({ error: err.message });
     }
   });
 
-  socket.on('room:join', async (data) => {
+  socket.on('room:join', async (data, callback) => {
     try {
       const existing = roomManager.getSession(socket.id);
       if (existing) {
-        return emitError(socket, 'You are already in a room. Leave first.', 'ALREADY_IN_ROOM');
+        emitError(socket, 'You are already in a room. Leave first.', 'ALREADY_IN_ROOM');
+        if (typeof callback === 'function') callback({ error: 'You are already in a room. Leave first.' });
+        return;
       }
 
       let room;
@@ -111,20 +121,27 @@ function handleSocket(socket, io) {
           displayName: username,
         });
       } else {
-        return emitError(socket, 'Provide roomId or inviteCode', 'INVALID_PARAMS');
+        emitError(socket, 'Provide roomId or inviteCode', 'INVALID_PARAMS');
+        if (typeof callback === 'function') callback({ error: 'Provide roomId or inviteCode' });
+        return;
       }
 
       const seat = room.seats.find((s) => s.userId === userId);
       if (!seat) {
-        return emitError(socket, 'Could not find your seat in the room', 'JOIN_FAILED');
+        emitError(socket, 'Could not find your seat in the room', 'JOIN_FAILED');
+        if (typeof callback === 'function') callback({ error: 'Could not find your seat in the room' });
+        return;
       }
 
       roomManager.trackSession(socket.id, room.id, seat.seat, userId);
       socket.join(room.id);
 
       broadcastRoomState(io, room.id);
+
+      if (typeof callback === 'function') callback({ roomId: room.id });
     } catch (err) {
       emitError(socket, err.message, 'JOIN_ROOM_FAILED');
+      if (typeof callback === 'function') callback({ error: err.message });
     }
   });
 

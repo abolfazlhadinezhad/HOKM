@@ -1,6 +1,5 @@
 package com.hokm.platform.ui.game
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -172,7 +171,7 @@ fun GameScreen(
                 }
 
                 // پیام خطای گذرا (مثلاً باید از خال درخواستی بازی کنی)
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = transientError != null,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 170.dp),
                     enter = fadeIn() + slideInVertically(animationSpec = tween(200)) { it / 2 },

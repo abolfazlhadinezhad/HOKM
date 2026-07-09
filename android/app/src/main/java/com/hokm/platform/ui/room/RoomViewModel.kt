@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.hokm.platform.HokmApp
+import com.hokm.platform.domain.RoomStateUpdate
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -27,7 +28,7 @@ class RoomViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as HokmApp
     private val socketManager = app.container.socketManager
 
-    private val _roomState = MutableStateFlow<RoomState?>(null)
+    private val _roomState = MutableStateFlow<RoomState?>(socketManager.roomState.value?.toRoomState())
     val roomState: StateFlow<RoomState?> = _roomState
 
     var isLoading = false
@@ -40,20 +41,7 @@ class RoomViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             socketManager.roomState.collect { state ->
                 if (state != null) {
-                    _roomState.value = RoomState(
-                        roomId = state.roomId,
-                        inviteCode = state.inviteCode,
-                        yourSeat = state.yourSeat,
-                        seats = state.seats.map { seat ->
-                            SeatInfo(
-                                seat = seat.seat,
-                                username = seat.username,
-                                isYou = seat.seat == state.yourSeat,
-                            )
-                        },
-                        playerCount = state.seats.count { it.username != null },
-                        gameStarted = false,
-                    )
+                    _roomState.value = state.toRoomState()
                 }
             }
         }
@@ -67,7 +55,30 @@ class RoomViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun RoomStateUpdate.toRoomState(): RoomState {
+        return RoomState(
+            roomId = roomId,
+            inviteCode = inviteCode,
+            yourSeat = yourSeat,
+            seats = seats.map { seat ->
+                SeatInfo(
+                    seat = seat.seat,
+                    username = seat.username,
+                    isYou = seat.seat == yourSeat,
+                )
+            },
+            playerCount = seats.count { it.username != null },
+            gameStarted = false,
+        )
+    }
+
     fun joinRoom(roomId: String) {
+        // اگه از قبل (مثلاً بعد از room:create) توی همین روم هستیم، دوباره room:join
+        // نفرست؛ چون بک‌اند خطای ALREADY_IN_ROOM برمی‌گردونه و state هیچ‌وقت درست نمیشه.
+        // مستقیم از socketManager.roomState.value می‌خونیم (نه از _roomState محلی)
+        // چون جمع‌آوری init با viewModelScope.launch شاید هنوز اجرا نشده باشه.
+        if (socketManager.roomState.value?.roomId == roomId) return
+
         viewModelScope.launch {
             isLoading = true
             errorMessage = null

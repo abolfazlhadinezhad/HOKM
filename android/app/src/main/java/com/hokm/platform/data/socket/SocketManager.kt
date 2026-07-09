@@ -7,9 +7,10 @@ import com.hokm.platform.domain.RoomStateUpdate
 import com.hokm.platform.domain.SeatInfo
 import com.hokm.platform.domain.toGameState
 import com.hokm.platform.util.TokenManager
+import io.socket.client.Ack
 import io.socket.client.IO
 import io.socket.client.Socket
-import io.socket.emitter.Emitter
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -290,7 +291,7 @@ class SocketManager(private val tokenManager: TokenManager) {
 
     private suspend fun suspendEmitWithAck(event: String, data: JSONObject): String {
         return kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
-            socket?.emit(event, data, Emitter.Listener { args ->
+            socket?.emit(event, data, Ack { args ->
                 val response = args.firstOrNull()
                 when {
                     response is JSONObject -> {
@@ -298,7 +299,11 @@ class SocketManager(private val tokenManager: TokenManager) {
                         if (error != null) {
                             continuation.resumeWith(Result.failure(Exception(error)))
                         } else {
-                            continuation.resumeWith(Result.success(response.toString()))
+                            // بک‌اند برای room:create / room:join مقدار { roomId } رو ack می‌کنه.
+                            // قبلاً اینجا کل response.toString() برگردونده می‌شد (کل JSON به‌عنوان روم‌آیدی!)
+                            // که باعث می‌شد onSuccess با یک رشته‌ی نامعتبر صدا زده بشه.
+                            val roomId = response.optNullableString("roomId") ?: response.toString()
+                            continuation.resumeWith(Result.success(roomId))
                         }
                     }
                     response is String -> {

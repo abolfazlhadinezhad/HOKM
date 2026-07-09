@@ -19,8 +19,10 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Backend server URL — override via BuildConfig or local.properties
-        buildConfigField("String", "BASE_URL", "\"http://192.168.1.105:3000/api/\"")
-        buildConfigField("String", "SOCKET_URL", "\"http://192.168.1.105:3000\"")
+        // 10.0.2.2 = آدرس ویژه‌ی Android Emulator (AVD) که به لوکال‌هاست کامپیوتر میزبان (ویندوز) اشاره می‌کنه
+        // اگه روی دستگاه فیزیکی (نه امولاتور) تست می‌کنی، باید این رو به IP واقعی لن ویندوزت تغییر بدی (مثلاً 192.168.x.x)
+        buildConfigField("String", "BASE_URL", "\"http://10.0.2.2:3000/api/\"")
+        buildConfigField("String", "SOCKET_URL", "\"http://10.0.2.2:3000\"")
     }
 
     buildTypes {
