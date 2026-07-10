@@ -41,7 +41,10 @@ class RoomViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             socketManager.roomState.collect { state ->
                 if (state != null) {
-                    _roomState.value = state.toRoomState()
+                    // اگه قبلاً game:started دریافت شده، نباید یک room:state بعدی
+                    // (مثلاً به‌خاطر reconnect بازیکن دیگه) این پرچم رو به false برگردونه.
+                    val alreadyStarted = _roomState.value?.gameStarted == true
+                    _roomState.value = state.toRoomState().copy(gameStarted = alreadyStarted)
                 }
             }
         }
@@ -49,7 +52,11 @@ class RoomViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             socketManager.gameStarted.collect { started ->
                 if (started) {
-                    _roomState.value = _roomState.value?.copy(gameStarted = true)
+                    // اگه هنوز room:state ای دریافت نشده (بعیده ولی ممکنه)، یک RoomState خالی
+                    // با gameStarted=true می‌سازیم تا این event گم نشه؛ به‌محض رسیدن room:state
+                    // بعدی، بقیه‌ی فیلدها با copy() تکمیل می‌شن (چون toRoomState همیشه gameStarted=false
+                    // می‌ذاره، آن‌ران رو پایین override می‌کنیم - نگاه کن به کالکشن بالا).
+                    _roomState.value = (_roomState.value ?: RoomState()).copy(gameStarted = true)
                 }
             }
         }

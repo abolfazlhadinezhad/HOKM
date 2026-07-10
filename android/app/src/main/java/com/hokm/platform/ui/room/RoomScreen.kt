@@ -1,5 +1,11 @@
 package com.hokm.platform.ui.room
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -7,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -15,25 +22,45 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.PersonOutline
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.hokm.platform.ui.theme.Blue500
+import com.hokm.platform.ui.theme.Blue700
+import com.hokm.platform.ui.theme.Dark800
+import com.hokm.platform.ui.theme.Dark900
+import com.hokm.platform.ui.theme.Green500
+import kotlinx.coroutines.delay
 
 @Composable
 fun RoomScreen(
@@ -45,6 +72,9 @@ fun RoomScreen(
     val roomState by viewModel.roomState.collectAsState()
     val clipboardManager = LocalClipboardManager.current
 
+    var didLeaveExplicitly by remember { mutableStateOf(false) }
+    var justCopied by remember { mutableStateOf(false) }
+
     LaunchedEffect(roomId) {
         viewModel.joinRoom(roomId)
     }
@@ -55,181 +85,352 @@ fun RoomScreen(
         }
     }
 
-    DisposableEffect(Unit) {
-        onDispose { viewModel.leaveRoom() }
+    LaunchedEffect(justCopied) {
+        if (justCopied) {
+            delay(1400)
+            justCopied = false
+        }
     }
 
-    Column(
+    // مهم: وقتی این Composable از بین می‌ره چون بازی شروع شده و داریم به GameScreen
+    // می‌ریم، نباید room:leave واقعی به سرور بفرستیم - وگرنه سرور صندلی رو خالی
+    // می‌کنه و roomState (شامل usernameها) هم پاک می‌شه که GameScreen بهش نیاز داره.
+    // فقط وقتی کاربر صریحاً دکمه‌ی «ترک اتاق» رو زده باشه leaveRoom() صدا زده می‌شه.
+    DisposableEffect(Unit) {
+        onDispose {
+            if (!didLeaveExplicitly && roomState?.gameStarted != true) {
+                viewModel.leaveRoom()
+            }
+        }
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .background(Brush.verticalGradient(colors = listOf(Dark900, Dark800))),
     ) {
-        Text(
-            text = "اتاق بازی",
-            style = MaterialTheme.typography.headlineMedium,
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Invite code display
-        roomState?.inviteCode?.let { code ->
-            Text(
-                text = "کد دعوت",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = code,
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                OutlinedButton(
-                    onClick = {
-                        clipboardManager.setText(AnnotatedString(code))
-                    },
-                ) {
-                    Text("کپی")
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(32.dp))
-
-        // Seats display
-        Text(
-            text = "بازیکنان (${roomState?.playerCount ?: 0}/4)",
-            style = MaterialTheme.typography.titleLarge,
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
-
         Column(
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 20.dp),
         ) {
-            for (seat in 0 until 4) {
-                val seatInfo = roomState?.seats?.getOrNull(seat)
-                SeatRow(
-                    seatNumber = seat,
-                    playerName = seatInfo?.username,
-                    isYou = seatInfo?.isYou == true,
-                    isHost = seat == 0,
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.weight(1f))
-
-        // Action buttons
-        if (viewModel.isLoading) {
-            CircularProgressIndicator()
-        } else {
-            val isHost = roomState?.yourSeat == 0
-            val allPlayersReady = roomState?.playerCount == 4
-
-            if (isHost) {
-                Button(
-                    onClick = { viewModel.startGame() },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = allPlayersReady,
-                ) {
-                    Text("شروع بازی")
-                }
-            } else {
-                Text(
-                    text = "منتظر شروع بازی توسط میزبان...",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        OutlinedButton(
-            onClick = {
-                viewModel.leaveRoom()
-                onLeaveRoom()
-            },
-            modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.outlinedButtonColors(
-                contentColor = MaterialTheme.colorScheme.error,
-            ),
-        ) {
-            Text("ترک اتاق")
-        }
-
-        viewModel.errorMessage?.let { error ->
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = error,
-                color = MaterialTheme.colorScheme.error,
-                textAlign = TextAlign.Center,
+            RoomTopBar(
+                onLeave = {
+                    didLeaveExplicitly = true
+                    viewModel.leaveRoom()
+                    onLeaveRoom()
+                },
             )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            InviteTicket(
+                inviteCode = roomState?.inviteCode,
+                justCopied = justCopied,
+                onCopy = { code ->
+                    clipboardManager.setText(AnnotatedString(code))
+                    justCopied = true
+                },
+            )
+
+            Spacer(modifier = Modifier.height(28.dp))
+
+            Text(
+                text = "بازیکنان (${roomState?.playerCount ?: 0}/۴)",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onBackground,
+                fontWeight = FontWeight.SemiBold,
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            SeatGrid(seats = (0 until 4).map { seat -> roomState?.seats?.getOrNull(seat) to seat })
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            BottomAction(
+                isLoading = viewModel.isLoading,
+                isHost = roomState?.yourSeat == 0,
+                allPlayersReady = roomState?.playerCount == 4,
+                onStartGame = { viewModel.startGame() },
+            )
+
+            viewModel.errorMessage?.let { error ->
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = error,
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
         }
     }
 }
 
 @Composable
-private fun SeatRow(
+private fun RoomTopBar(onLeave: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onLeave) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+                contentDescription = "ترک اتاق",
+                tint = MaterialTheme.colorScheme.error,
+            )
+        }
+        Text(
+            text = "اتاق انتظار",
+            style = MaterialTheme.typography.headlineMedium,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.weight(1f),
+            textAlign = TextAlign.Center,
+        )
+        Spacer(modifier = Modifier.width(48.dp)) // تعادل بصری در برابر دکمه‌ی سمت چپ
+    }
+}
+
+/** کارت کد دعوت به شکل یک «بلیط» با لبه‌ی نقطه‌چین‌مانند و دکمه‌ی کپی. */
+@Composable
+private fun InviteTicket(inviteCode: String?, justCopied: Boolean, onCopy: (String) -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Brush.linearGradient(colors = listOf(Blue700, Blue500)))
+            .padding(vertical = 20.dp, horizontal = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = "کد دعوت",
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color.White.copy(alpha = 0.85f),
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = inviteCode ?: "······",
+                style = MaterialTheme.typography.headlineLarge,
+                color = Color.White,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 4.sp,
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            IconButton(
+                onClick = { inviteCode?.let(onCopy) },
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.18f)),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.ContentCopy,
+                    contentDescription = "کپی کد",
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = if (justCopied) "کپی شد ✓" else "برای دعوت دوستات این کد رو بفرست",
+            style = MaterialTheme.typography.bodySmall,
+            color = Color.White.copy(alpha = 0.8f),
+        )
+    }
+}
+
+@Composable
+private fun SeatGrid(seats: List<Pair<SeatInfo?, Int>>) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        seats.chunked(2).forEach { rowSeats ->
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                rowSeats.forEach { (seatInfo, seatNumber) ->
+                    SeatTile(
+                        seatNumber = seatNumber,
+                        playerName = seatInfo?.username,
+                        isYou = seatInfo?.isYou == true,
+                        isHost = seatNumber == 0,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeatTile(
     seatNumber: Int,
     playerName: String?,
     isYou: Boolean,
     isHost: Boolean,
+    modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val occupied = playerName != null
+    val pulse = rememberInfiniteTransition(label = "emptySeatPulse")
+    val pulseAlpha by pulse.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.7f,
+        animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Reverse),
+        label = "emptySeatPulseAlpha",
+    )
+
+    Column(
+        modifier = modifier
+            .aspectRatio(1.4f)
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (occupied) Color.White.copy(alpha = 0.07f) else Color.White.copy(alpha = 0.03f))
+            .border(
+                width = if (isYou) 1.5.dp else 1.dp,
+                color = if (isYou) {
+                    Green500
+                } else if (occupied) {
+                    Color.White.copy(alpha = 0.14f)
+                } else {
+                    Color.White.copy(alpha = pulseAlpha * 0.18f)
+                },
+                shape = RoundedCornerShape(16.dp),
+            )
+            .padding(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
         Box(
             modifier = Modifier
                 .size(40.dp)
                 .clip(CircleShape)
-                .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape),
+                .background(
+                    if (occupied) {
+                        Brush.linearGradient(colors = listOf(Blue500, Blue700))
+                    } else {
+                        Brush.linearGradient(colors = listOf(Color.White.copy(alpha = 0.06f), Color.White.copy(alpha = 0.03f)))
+                    }
+                ),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = "${seatNumber + 1}",
-                style = MaterialTheme.typography.labelLarge,
-            )
-        }
-
-        Spacer(modifier = Modifier.width(12.dp))
-
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = playerName ?: "خالی",
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (playerName != null) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            )
-            if (isHost) {
+            if (occupied) {
                 Text(
-                    text = "میزبان",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    text = playerName!!.take(1).uppercase(),
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Filled.PersonOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = playerName ?: "صندلی ${seatNumber + 1} خالی",
+            style = MaterialTheme.typography.bodySmall,
+            color = if (occupied) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            textAlign = TextAlign.Center,
+        )
+        if (isHost || isYou) {
+            Spacer(modifier = Modifier.height(2.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (isHost) {
+                    Icon(
+                        imageVector = Icons.Filled.Star,
+                        contentDescription = "میزبان",
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(12.dp),
+                    )
+                }
+                if (isYou) {
+                    Text(
+                        text = "شما",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                        fontSize = 10.sp,
+                    )
+                }
+            }
+        }
+    }
+}
 
-        if (isYou) {
+@Composable
+private fun BottomAction(
+    isLoading: Boolean,
+    isHost: Boolean,
+    allPlayersReady: Boolean,
+    onStartGame: () -> Unit,
+) {
+    if (isLoading) {
+        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+        return
+    }
+
+    if (isHost) {
+        Card(
+            onClick = onStartGame,
+            enabled = allPlayersReady,
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        if (allPlayersReady) {
+                            Brush.linearGradient(colors = listOf(Green500, Color(0xFF16A34A)))
+                        } else {
+                            Brush.linearGradient(
+                                colors = listOf(Color.White.copy(alpha = 0.06f), Color.White.copy(alpha = 0.06f)),
+                            )
+                        }
+                    )
+                    .padding(vertical = 16.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    tint = if (allPlayersReady) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (allPlayersReady) "شروع بازی" else "منتظر تکمیل ۴ نفر...",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = if (allPlayersReady) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+    } else {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.White.copy(alpha = 0.05f))
+                .padding(vertical = 14.dp),
+            horizontalArrangement = Arrangement.Center,
+        ) {
             Text(
-                text = "(شما)",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary,
+                text = "منتظر شروع بازی توسط میزبان...",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
             )
         }
     }

@@ -1,28 +1,57 @@
 package com.hokm.platform.ui.menu
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Login
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.hokm.platform.ui.theme.Blue500
+import com.hokm.platform.ui.theme.Blue700
+import com.hokm.platform.ui.theme.Dark800
+import com.hokm.platform.ui.theme.Dark900
+import com.hokm.platform.ui.theme.Green500
 
 @Composable
 fun MenuScreen(
@@ -42,75 +71,311 @@ fun MenuScreen(
         }
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+            .background(
+                Brush.verticalGradient(colors = listOf(Dark900, Dark800)),
+            ),
     ) {
-        viewModel.user?.let { user ->
-            Text(
-                text = "سلام ${user.username}",
-                style = MaterialTheme.typography.headlineMedium,
-            )
-        } ?: run {
-            if (viewModel.isLoading) {
-                CircularProgressIndicator()
-            }
-        }
-
-        Spacer(modifier = Modifier.height(48.dp))
-
-        Button(
-            onClick = {
-                viewModel.createRoom { roomId ->
-                    onNavigateToRoom(roomId)
-                }
-            },
-            modifier = Modifier.fillMaxWidth(),
-            enabled = !viewModel.isLoading,
-        ) {
-            Text("ساخت اتاق جدید")
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        OutlinedTextField(
-            value = inviteCode,
-            onValueChange = { inviteCode = it.uppercase() },
-            label = { Text("کد دعوت") },
-            placeholder = { Text("ABCDEF") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+        // درخشش ملایم پشت لوگو - حس یک صفحه‌ی ورودی برند، نه یک فرم خام
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 40.dp)
+                .size(260.dp)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(Blue500.copy(alpha = 0.28f), Color.Transparent),
+                    ),
+                ),
         )
 
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Button(
-            onClick = {
-                viewModel.joinRoom(inviteCode) { roomId ->
-                    onNavigateToRoom(roomId)
-                }
-            },
-            modifier = Modifier.fillMaxWidth(),
-            enabled = inviteCode.length >= 4 && !viewModel.isLoading,
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("پیوستن به اتاق")
-        }
+            Spacer(modifier = Modifier.height(48.dp))
 
-        viewModel.errorMessage?.let { error ->
+            BrandHeader()
+
+            Spacer(modifier = Modifier.height(28.dp))
+
+            UserGreetingCard(
+                username = viewModel.user?.username,
+                isLoading = viewModel.isLoading && viewModel.user == null,
+            )
+
+            Spacer(modifier = Modifier.height(32.dp))
+
+            CreateRoomCard(
+                enabled = !viewModel.isLoading,
+                onClick = {
+                    viewModel.createRoom { roomId -> onNavigateToRoom(roomId) }
+                },
+            )
+
             Spacer(modifier = Modifier.height(16.dp))
+
+            OrDivider()
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            JoinRoomCard(
+                inviteCode = inviteCode,
+                onInviteCodeChange = { inviteCode = it.uppercase() },
+                enabled = !viewModel.isLoading,
+                onJoin = {
+                    viewModel.joinRoom(inviteCode) { roomId -> onNavigateToRoom(roomId) }
+                },
+            )
+
+            AnimatedVisibility(visible = viewModel.errorMessage != null) {
+                ErrorBanner(message = viewModel.errorMessage ?: "", modifier = Modifier.padding(top = 16.dp))
+            }
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            TextButton(onClick = { viewModel.logout(onLogout) }) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Logout,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "خروج از حساب",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+        }
+    }
+}
+
+/** لوگوی برند: عنوان «حکم» با یک ردیف نماد خال‌های تزئینی زیرش. */
+@Composable
+private fun BrandHeader() {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = "حکم",
+            style = MaterialTheme.typography.headlineLarge,
+            fontSize = 40.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = MaterialTheme.colorScheme.onBackground,
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val suits = listOf(
+                "♠" to Color(0xFFE2E8F0),
+                "♥" to Color(0xFFDC2626),
+                "♦" to Color(0xFFDC2626),
+                "♣" to Color(0xFFE2E8F0),
+            )
+            suits.forEach { (symbol, color) ->
+                Text(text = symbol, fontSize = 20.sp, color = color, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun UserGreetingCard(username: String?, isLoading: Boolean) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color.White.copy(alpha = 0.06f))
+            .padding(vertical = 14.dp, horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.linearGradient(colors = listOf(Blue500, Blue700)),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
             Text(
-                text = error,
-                color = MaterialTheme.colorScheme.error,
+                text = username?.take(1)?.uppercase() ?: "؟",
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp,
             )
         }
-
-        Spacer(modifier = Modifier.height(32.dp))
-
-        TextButton(onClick = { viewModel.logout(onLogout) }) {
-            Text("خروج")
+        Spacer(modifier = Modifier.width(14.dp))
+        Column {
+            Text(
+                text = "خوش اومدی",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (isLoading) {
+                Spacer(modifier = Modifier.height(4.dp))
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            } else {
+                Text(
+                    text = username ?: "بازیکن",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun CreateRoomCard(enabled: Boolean, onClick: () -> Unit) {
+    Card(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(10.dp, RoundedCornerShape(18.dp), spotColor = Blue700.copy(alpha = 0.6f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Brush.linearGradient(colors = listOf(Blue500, Blue700)))
+                .padding(vertical = 18.dp, horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(imageVector = Icons.Filled.Add, contentDescription = null, tint = Color.White)
+            }
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "ساخت اتاق جدید",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "یه میز جدید بساز و دوستاتو دعوت کن",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.85f),
+                )
+            }
+            Icon(imageVector = Icons.Filled.Groups, contentDescription = null, tint = Color.White.copy(alpha = 0.9f))
+        }
+    }
+}
+
+@Composable
+private fun OrDivider() {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(1.dp)
+                .background(Color.White.copy(alpha = 0.12f)),
+        )
+        Text(
+            text = "یا",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 12.dp),
+        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(1.dp)
+                .background(Color.White.copy(alpha = 0.12f)),
+        )
+    }
+}
+
+@Composable
+private fun JoinRoomCard(
+    inviteCode: String,
+    onInviteCodeChange: (String) -> Unit,
+    enabled: Boolean,
+    onJoin: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color.White.copy(alpha = 0.04f))
+            .padding(16.dp),
+    ) {
+        Text(
+            text = "پیوستن با کد دعوت",
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onBackground,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = inviteCode,
+                onValueChange = onInviteCodeChange,
+                placeholder = { Text("ABCDEF") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.18f),
+                ),
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Card(
+                onClick = onJoin,
+                enabled = enabled && inviteCode.length >= 4,
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (inviteCode.length >= 4) Green500 else Color.White.copy(alpha = 0.08f),
+                ),
+            ) {
+                Box(modifier = Modifier.padding(14.dp)) {
+                    Icon(
+                        imageVector = Icons.Filled.Login,
+                        contentDescription = "پیوستن",
+                        tint = if (inviteCode.length >= 4) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ErrorBanner(message: String, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.error.copy(alpha = 0.16f))
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Filled.ErrorOutline,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.error,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = message,
+            color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodySmall,
+            textAlign = TextAlign.Start,
+        )
     }
 }

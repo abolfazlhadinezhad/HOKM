@@ -41,14 +41,28 @@ if (process.env.NODE_ENV !== 'production' && process.env.ALLOW_TEST_TOKEN === 't
 
       // Find or create user
       let user = await prisma.user.findUnique({ where: { id: userId } });
+
       if (!user) {
-        user = await prisma.user.create({
-          data: {
-            id: userId,
-            phoneNumber: `0900${Date.now().toString().slice(-7)}`,
-            username: displayName || `test_${userId.slice(0, 8)}`,
-          },
+        // اگه یوزرنیم درخواستی از قبل برای یک userId دیگه ثبت شده (مثلاً چون
+        // ابزار تست هر بار userId تصادفی جدید می‌سازه ولی displayName رو ثابت
+        // نگه می‌داره)، همون یوزر قبلی رو برگردون به‌جای تلاش برای ساخت یوزر
+        // تکراری که باعث خطای P2002 می‌شه.
+        const desiredUsername = displayName || `test_${userId.slice(0, 8)}`;
+        const existingByUsername = await prisma.user.findUnique({
+          where: { username: desiredUsername },
         });
+
+        if (existingByUsername) {
+          user = existingByUsername;
+        } else {
+          user = await prisma.user.create({
+            data: {
+              id: userId,
+              phoneNumber: `0900${Date.now().toString().slice(-7)}`,
+              username: desiredUsername,
+            },
+          });
+        }
       }
 
       const token = signAccessToken(user);

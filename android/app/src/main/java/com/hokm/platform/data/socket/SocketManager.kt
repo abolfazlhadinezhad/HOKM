@@ -174,6 +174,7 @@ class SocketManager(private val tokenManager: TokenManager) {
         s.on(SocketEvents.GAME_STARTED) { args ->
             val data = args.firstOrNull() as? JSONObject
             Log.d(TAG, "Game started: hakemSeat=${data?.optInt("hakemSeat")}")
+            coroutineScopeEmit(_gameStarted, true)
         }
 
         s.on(SocketEvents.GAME_HOKM_CHOSEN) { args ->

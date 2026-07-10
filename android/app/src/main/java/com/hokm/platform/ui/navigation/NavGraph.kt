@@ -101,7 +101,11 @@ fun HokmNavGraph() {
             RoomScreen(
                 roomId = roomId,
                 onGameStarted = { gameRoomId ->
-                    navController.navigate(Routes.game(gameRoomId))
+                    // ROOM رو از پشته حذف می‌کنیم، وگرنه با دکمه‌ی Back از GameScreen
+                    // به یک RoomScreen «مرده» با state قدیمی برمی‌گردیم.
+                    navController.navigate(Routes.game(gameRoomId)) {
+                        popUpTo(Routes.ROOM) { inclusive = true }
+                    }
                 },
                 onLeaveRoom = {
                     navController.popBackStack()
