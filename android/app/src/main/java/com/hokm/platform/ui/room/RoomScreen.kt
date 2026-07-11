@@ -8,6 +8,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,8 +26,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PersonOutline
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -144,7 +147,11 @@ fun RoomScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            SeatGrid(seats = (0 until 4).map { seat -> roomState?.seats?.getOrNull(seat) to seat })
+            SeatGrid(
+                seats = (0 until 4).map { seat -> roomState?.seats?.getOrNull(seat) to seat },
+                isHost = roomState?.yourSeat == 0,
+                onAddBot = { seat -> viewModel.addBot(seat) },
+            )
 
             Spacer(modifier = Modifier.weight(1f))
 
@@ -247,7 +254,11 @@ private fun InviteTicket(inviteCode: String?, justCopied: Boolean, onCopy: (Stri
 }
 
 @Composable
-private fun SeatGrid(seats: List<Pair<SeatInfo?, Int>>) {
+private fun SeatGrid(
+    seats: List<Pair<SeatInfo?, Int>>,
+    isHost: Boolean,
+    onAddBot: (Int) -> Unit,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         seats.chunked(2).forEach { rowSeats ->
             Row(
@@ -260,6 +271,10 @@ private fun SeatGrid(seats: List<Pair<SeatInfo?, Int>>) {
                         playerName = seatInfo?.username,
                         isYou = seatInfo?.isYou == true,
                         isHost = seatNumber == 0,
+                        isBot = seatInfo?.isBot == true,
+                        // میزبان می‌تونه فقط صندلی‌های خالی رو با ربات پر کنه؛ صندلی خودش (seat 0) هیچ‌وقت خالی نیست
+                        canAddBot = isHost && seatInfo?.username == null,
+                        onAddBot = { onAddBot(seatNumber) },
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -274,6 +289,9 @@ private fun SeatTile(
     playerName: String?,
     isYou: Boolean,
     isHost: Boolean,
+    isBot: Boolean,
+    canAddBot: Boolean,
+    onAddBot: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val occupied = playerName != null
@@ -301,6 +319,13 @@ private fun SeatTile(
                 },
                 shape = RoundedCornerShape(16.dp),
             )
+            .then(
+                if (canAddBot) {
+                    Modifier.clickable(onClick = onAddBot)
+                } else {
+                    Modifier
+                },
+            )
             .padding(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -310,7 +335,9 @@ private fun SeatTile(
                 .size(40.dp)
                 .clip(CircleShape)
                 .background(
-                    if (occupied) {
+                    if (isBot) {
+                        Brush.linearGradient(colors = listOf(Color(0xFF7C3AED), Color(0xFF5B21B6)))
+                    } else if (occupied) {
                         Brush.linearGradient(colors = listOf(Blue500, Blue700))
                     } else {
                         Brush.linearGradient(colors = listOf(Color.White.copy(alpha = 0.06f), Color.White.copy(alpha = 0.03f)))
@@ -318,11 +345,25 @@ private fun SeatTile(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            if (occupied) {
+            if (isBot) {
+                Icon(
+                    imageVector = Icons.Filled.SmartToy,
+                    contentDescription = "ربات",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp),
+                )
+            } else if (occupied) {
                 Text(
                     text = playerName!!.take(1).uppercase(),
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
+                )
+            } else if (canAddBot) {
+                Icon(
+                    imageVector = Icons.Filled.PersonAdd,
+                    contentDescription = "افزودن ربات",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.size(20.dp),
                 )
             } else {
                 Icon(
@@ -335,13 +376,13 @@ private fun SeatTile(
         }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = playerName ?: "صندلی ${seatNumber + 1} خالی",
+            text = playerName ?: if (canAddBot) "افزودن ربات" else "صندلی ${seatNumber + 1} خالی",
             style = MaterialTheme.typography.bodySmall,
             color = if (occupied) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             textAlign = TextAlign.Center,
         )
-        if (isHost || isYou) {
+        if (isHost || isYou || isBot) {
             Spacer(modifier = Modifier.height(2.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (isHost) {
@@ -357,6 +398,14 @@ private fun SeatTile(
                         text = "شما",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.secondary,
+                        fontSize = 10.sp,
+                    )
+                }
+                if (isBot) {
+                    Text(
+                        text = "ربات",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFA78BFA),
                         fontSize = 10.sp,
                     )
                 }

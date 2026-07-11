@@ -11,6 +11,8 @@ data class SeatInfo(
     val seat: Int,
     val userId: String?,
     val username: String?,
+    val isBot: Boolean = false,
+    val botDifficulty: String? = null,
 )
 
 data class RoomStateUpdate(

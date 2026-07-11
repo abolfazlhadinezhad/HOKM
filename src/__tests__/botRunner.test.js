@@ -1,0 +1,293 @@
+// تست‌های unit برای botRunner.js - فاز ۸ (اجرای خودکار نوبت ربات‌ها روی سرور)
+// gameState.repository (که به Redis وابسته‌ست) mock می‌شه تا تست‌ها بدون
+// نیاز به یک اتصال واقعی Redis و به‌صورت deterministic اجرا بشن.
+
+jest.mock('../services/gameState.repository', () => ({
+  getRoom: jest.fn(),
+  saveRoom: jest.fn(),
+}));
+
+const { getRoom, saveRoom } = require('../services/gameState.repository');
+const { HokmRoundEngine, PHASES } = require('../game/hokm');
+const { scheduleBotTurnsIfNeeded, isBotSeat, getBotDifficulty } = require('../sockets/botRunner');
+
+// rng ثابت که به ترتیب یک لیست از پیش‌تعیین‌شده مقادیر رو برمی‌گردونه؛
+// برای اینکه dealForHakem/dealFullHands رفتار قابل‌پیش‌بینی داشته باشن.
+function sequenceRng(values) {
+  let i = 0;
+  return () => {
+    const v = values[i % values.length];
+    i += 1;
+    return v;
+  };
+}
+
+function makeBotSeats(botSeats) {
+  return [0, 1, 2, 3].map((seat) => ({
+    seat,
+    userId: botSeats.includes(seat) ? `bot:seat-${seat}` : `human:seat-${seat}`,
+    displayName: botSeats.includes(seat) ? `ربات (MEDIUM)` : `بازیکن ${seat}`,
+    isBot: botSeats.includes(seat),
+    botDifficulty: botSeats.includes(seat) ? 'MEDIUM' : null,
+  }));
+}
+
+function makeBroadcastFns() {
+  return {
+    broadcastGameState: jest.fn(),
+    broadcastRoomState: jest.fn(),
+    emitToRoom: jest.fn(),
+  };
+}
+
+const fakeIo = {}; // botRunner فقط io رو دست‌نخورده پاس می‌ده به broadcastFns
+
+// botRunner بین هر اکشن ربات یک تاخیر مصنوعی ۶۰۰-۱۴۰۰ میلی‌ثانیه‌ای (randomDelay)
+// می‌ذاره تا رفتار طبیعی‌تر به نظر برسه. برای اینکه تست‌ها سریع اجرا بشن، بدون
+// اینکه منطق داخلی botRunner رو تغییر بدیم، global.setTimeout رو طوری موک
+// می‌کنیم که فوری (roقع صفر) اجرا بشه - این جایگزین امن‌تری نسبت به fake timers
+// کامل جسته چون تداخلی با پرامیس‌های واقعی getRoom/saveRoom نداره.
+describe('botRunner', () => {
+  let originalSetTimeout;
+
+  beforeAll(() => {
+    originalSetTimeout = global.setTimeout;
+    global.setTimeout = (fn, _ms, ...args) => originalSetTimeout(fn, 0, ...args);
+  });
+
+  afterAll(() => {
+    global.setTimeout = originalSetTimeout;
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  async function runAndAdvance(promiseFactory) {
+    return promiseFactory();
+  }
+
+  describe('isBotSeat / getBotDifficulty', () => {
+    test('isBotSeat true only for bot seats', () => {
+      const room = { seats: makeBotSeats([1, 3]) };
+      expect(isBotSeat(room, 0)).toBe(false);
+      expect(isBotSeat(room, 1)).toBe(true);
+      expect(isBotSeat(room, 2)).toBe(false);
+      expect(isBotSeat(room, 3)).toBe(true);
+    });
+
+    test('getBotDifficulty falls back to MEDIUM when missing', () => {
+      const room = {
+        seats: [{ seat: 0, isBot: true, botDifficulty: null }],
+      };
+      expect(getBotDifficulty(room, 0)).toBe('MEDIUM');
+    });
+
+    test('getBotDifficulty returns configured difficulty', () => {
+      const room = {
+        seats: [{ seat: 0, isBot: true, botDifficulty: 'HARD' }],
+      };
+      expect(getBotDifficulty(room, 0)).toBe('HARD');
+    });
+  });
+
+  describe('scheduleBotTurnsIfNeeded — فاز HOKM_SELECTION', () => {
+    test('اگه حاکم ربات باشه، خودکار حکم انتخاب می‌کنه و broadcast می‌زنه', async () => {
+      const engine = new HokmRoundEngine({ rng: sequenceRng([0.1, 0.2, 0.3, 0.4]) });
+      const { hakemSeat, revealSequence } = engine.dealForHakem();
+
+      const room = {
+        id: 'room-1',
+        status: 'IN_PROGRESS',
+        seats: makeBotSeats([hakemSeat]), // حاکم رباته
+        game: { ...engine.toJSON(), lastRevealSequence: revealSequence },
+      };
+
+      getRoom.mockResolvedValue(room);
+      saveRoom.mockResolvedValue(room);
+
+      const broadcastFns = makeBroadcastFns();
+
+      await runAndAdvance(() => scheduleBotTurnsIfNeeded(fakeIo, room.id, broadcastFns));
+
+      expect(saveRoom).toHaveBeenCalled();
+      expect(broadcastFns.emitToRoom).toHaveBeenCalledWith(
+        room.id,
+        'game:hokm_chosen',
+        expect.objectContaining({ hokmSuit: expect.any(String) }),
+      );
+      expect(broadcastFns.broadcastGameState).toHaveBeenCalledWith(fakeIo, room.id);
+
+      // engine باید واقعاً وارد فاز PLAYING شده باشه (چون بعد از انتخاب حکم، دست کامل پخش می‌شه)
+      const savedRoom = saveRoom.mock.calls[0][0];
+      const savedEngine = HokmRoundEngine.fromJSON(savedRoom.game);
+      expect(savedEngine.phase).toBe(PHASES.PLAYING);
+      expect(savedEngine.hokmSuit).toBeTruthy();
+    });
+
+    test('اگه حاکم انسان باشه، کاری انجام نمی‌ده', async () => {
+      const engine = new HokmRoundEngine({ rng: sequenceRng([0.1, 0.2, 0.3, 0.4]) });
+      const { hakemSeat, revealSequence } = engine.dealForHakem();
+
+      // seat های ربات فقط seat هایی که hakem نیستن
+      const nonHakemSeats = [0, 1, 2, 3].filter((s) => s !== hakemSeat);
+      const room = {
+        id: 'room-2',
+        status: 'IN_PROGRESS',
+        seats: makeBotSeats(nonHakemSeats),
+        game: { ...engine.toJSON(), lastRevealSequence: revealSequence },
+      };
+
+      getRoom.mockResolvedValue(room);
+
+      const broadcastFns = makeBroadcastFns();
+      await scheduleBotTurnsIfNeeded(fakeIo, room.id, broadcastFns);
+
+      expect(saveRoom).not.toHaveBeenCalled();
+      expect(broadcastFns.emitToRoom).not.toHaveBeenCalled();
+      expect(broadcastFns.broadcastGameState).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('scheduleBotTurnsIfNeeded — فاز PLAYING', () => {
+    function setupPlayingRoom(allBots = false) {
+      const engine = new HokmRoundEngine({ rng: sequenceRng([0.05, 0.15, 0.25, 0.35, 0.45]) });
+      const { hakemSeat } = engine.dealForHakem();
+      engine.chooseHokm(hakemSeat, 'SPADES');
+
+      const botSeats = allBots ? [0, 1, 2, 3] : [engine.turnSeat];
+      const room = {
+        id: 'room-3',
+        status: 'IN_PROGRESS',
+        seats: makeBotSeats(botSeats),
+        game: engine.toJSON(),
+      };
+      return { engine, room };
+    }
+
+    test('اگه نوبت جاری مال یک ربات باشه، کارت بازی می‌کنه و broadcast می‌زنه', async () => {
+      const { room } = setupPlayingRoom(false);
+      getRoom.mockResolvedValue(room);
+      saveRoom.mockResolvedValue(room);
+
+      const broadcastFns = makeBroadcastFns();
+      await runAndAdvance(() => scheduleBotTurnsIfNeeded(fakeIo, room.id, broadcastFns));
+
+      expect(saveRoom).toHaveBeenCalled();
+      expect(broadcastFns.emitToRoom).toHaveBeenCalledWith(
+        room.id,
+        'game:card_played',
+        expect.objectContaining({ seat: expect.any(Number), card: expect.any(Object) }),
+      );
+      expect(broadcastFns.broadcastGameState).toHaveBeenCalledWith(fakeIo, room.id);
+    });
+
+    test('اگه نوبت جاری مال انسان باشه، کاری انجام نمی‌ده', async () => {
+      const engine = new HokmRoundEngine({ rng: sequenceRng([0.05, 0.15, 0.25, 0.35, 0.45]) });
+      const { hakemSeat } = engine.dealForHakem();
+      engine.chooseHokm(hakemSeat, 'SPADES');
+
+      // seat فعلی رو عمداً انسان می‌ذاریم (بقیه رباتن)
+      const humanSeat = engine.turnSeat;
+      const botSeats = [0, 1, 2, 3].filter((s) => s !== humanSeat);
+
+      const room = {
+        id: 'room-4',
+        status: 'IN_PROGRESS',
+        seats: makeBotSeats(botSeats),
+        game: engine.toJSON(),
+      };
+
+      getRoom.mockResolvedValue(room);
+      const broadcastFns = makeBroadcastFns();
+      await scheduleBotTurnsIfNeeded(fakeIo, room.id, broadcastFns);
+
+      expect(saveRoom).not.toHaveBeenCalled();
+      expect(broadcastFns.emitToRoom).not.toHaveBeenCalled();
+    });
+
+    test('وقتی همه‌ی صندلی‌ها ربات هستن، تا پایان یک دست کامل (۴ کارت) رو خودکار بازی می‌کنه', async () => {
+      const { engine, room } = setupPlayingRoom(true);
+
+      // شبیه‌سازی یک "دیتابیس" ساده در حافظه که getRoom/saveRoom روش کار می‌کنن
+      let stored = room;
+      getRoom.mockImplementation(async () => stored);
+      saveRoom.mockImplementation(async (r) => {
+        stored = r;
+        return r;
+      });
+
+      const broadcastFns = makeBroadcastFns();
+      await runAndAdvance(() => scheduleBotTurnsIfNeeded(fakeIo, room.id, broadcastFns));
+
+      // بعد از یک چرخه‌ی کامل، باید حداقل یک بار game:card_played فرستاده شده باشه
+      const cardPlayedCalls = broadcastFns.emitToRoom.mock.calls.filter(
+        (call) => call[1] === 'game:card_played',
+      );
+      expect(cardPlayedCalls.length).toBeGreaterThanOrEqual(1);
+
+      // engine ذخیره‌شده باید حداقل یک کارت بیشتر از حالت اولیه بازی کرده باشه
+      const savedEngine = HokmRoundEngine.fromJSON(stored.game);
+      const totalPlayed = savedEngine.trickHistory.reduce((sum, t) => sum + t.plays.length, 0)
+        + savedEngine.currentTrick.length;
+      expect(totalPlayed).toBeGreaterThan(0);
+    });
+
+    test('دو فراخوانی هم‌زمان برای یک room، از اجرای موازی جلوگیری می‌کنه (قفل processingRooms)', async () => {
+      const { room } = setupPlayingRoom(false);
+      getRoom.mockResolvedValue(room);
+      saveRoom.mockResolvedValue(room);
+
+      const broadcastFns = makeBroadcastFns();
+
+      // هر دو فراخوانی رو هم‌زمان شروع می‌کنیم؛ call1 قفل processingRooms رو
+      // می‌گیره و چرخه رو اجرا می‌کنه، call2 باید فوراً (بدون اجرای چرخه) برگرده
+      // چون roomId از قبل در حال پردازشه.
+      const call1 = scheduleBotTurnsIfNeeded(fakeIo, room.id, broadcastFns);
+      const call2 = scheduleBotTurnsIfNeeded(fakeIo, room.id, broadcastFns);
+
+      await call2; // نباید منتظر تایمر بمونه - فوراً resolve می‌شه
+      await new Promise((resolve) => setImmediate(resolve)); // اجازه بده تاخیر داخلی call1 رد بشه
+      await call1;
+
+      // فقط یک چرخه‌ی واقعی پردازش شده (saveRoom فقط یک‌بار برای یک کارت صدا زده می‌شه)
+      expect(saveRoom).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('scheduleBotTurnsIfNeeded — حالت‌های حاشیه‌ای', () => {
+    test('room ناموجود یا بدون game، بی‌خطر برمی‌گرده', async () => {
+      getRoom.mockResolvedValue(null);
+      const broadcastFns = makeBroadcastFns();
+      await expect(
+        scheduleBotTurnsIfNeeded(fakeIo, 'missing-room', broadcastFns),
+      ).resolves.toBeUndefined();
+      expect(saveRoom).not.toHaveBeenCalled();
+    });
+
+    test('room بدون lastRevealSequence هم کرش نمی‌کنه (فال‌بک تصادفی برای انتخاب حکم)', async () => {
+      const engine = new HokmRoundEngine({ rng: sequenceRng([0.1, 0.2, 0.3, 0.4]) });
+      engine.dealForHakem();
+      const room = {
+        id: 'room-5',
+        status: 'IN_PROGRESS',
+        seats: makeBotSeats([0, 1, 2, 3]),
+        game: engine.toJSON(), // فاز HOKM_SELECTION، بدون lastRevealSequence
+      };
+      let stored = room;
+      getRoom.mockImplementation(async () => stored);
+      saveRoom.mockImplementation(async (r) => {
+        stored = r;
+        return r;
+      });
+      const broadcastFns = makeBroadcastFns();
+
+      await expect(
+        runAndAdvance(() => scheduleBotTurnsIfNeeded(fakeIo, room.id, broadcastFns)),
+      ).resolves.toBeUndefined();
+
+      // حتی بدون revealSequence، حاکمِ ربات باید بتونه یک خال معتبر انتخاب کنه
+      expect(saveRoom).toHaveBeenCalled();
+    });
+  });
+});

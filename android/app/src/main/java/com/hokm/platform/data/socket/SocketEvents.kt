@@ -6,6 +6,7 @@ object SocketEvents {
     const val ROOM_JOIN = "room:join"
     const val ROOM_LEAVE = "room:leave"
     const val ROOM_RECONNECT = "room:reconnect"
+    const val ROOM_ADD_BOT = "room:add_bot"
     const val GAME_START = "game:start"
     const val GAME_CHOOSE_HOKM = "game:choose_hokm"
     const val GAME_PLAY_CARD = "game:play_card"
@@ -18,6 +19,7 @@ object SocketEvents {
     const val GAME_CARD_PLAYED = "game:card_played"
     const val GAME_TRICK_RESULT = "game:trick_result"
     const val GAME_ROUND_OVER = "game:round_over"
+    const val ROOM_CLOSED = "room:closed"
     const val ERROR = "error"
 
     // Connection

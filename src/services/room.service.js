@@ -10,6 +10,10 @@ const {
   deleteRoom,
 } = require('./gameState.repository');
 const { HokmRoundEngine, PLAYERS_COUNT } = require('../game/hokm');
+const { DIFFICULTIES } = require('../game/hokm/bot');
+
+const DEFAULT_BOT_DIFFICULTY = 'MEDIUM';
+const BOT_NAME_PREFIX_FA = 'ربات'; // نام نمایشی ربات‌ها در UI
 
 class RoomError extends Error {
   constructor(message, statusCode = 400) {
@@ -30,13 +34,48 @@ function generateInviteCode() {
 }
 
 /**
+ * سطح ربات ورودی رو اعتبارسنجی می‌کنه؛ اگه نامعتبر/خالی بود، سطح پیش‌فرض رو برمی‌گردونه.
+ */
+function normalizeBotDifficulty(difficulty) {
+  if (DIFFICULTIES.includes(difficulty)) {
+    return difficulty;
+  }
+  return DEFAULT_BOT_DIFFICULTY;
+}
+
+/**
+ * یک seat خالی رو با ربات پر می‌کنه (in-place). userId یک شناسه‌ی مصنوعی
+ * `bot:<uuid>` می‌گیره تا در سیستم‌های دیگه (مثل seats.find) هم مثل یک
+ * بازیکن معمولی قابل شناسایی باشه، ولی با پیشوند bot: قابل تشخیصه.
+ */
+function fillSeatWithBot(seat, difficulty) {
+  const botId = `bot:${uuidv4()}`;
+  seat.userId = botId;
+  seat.displayName = `${BOT_NAME_PREFIX_FA} (${difficulty})`;
+  seat.isBot = true;
+  seat.botDifficulty = difficulty;
+  return seat;
+}
+
+/**
+ * آیا این userId مربوط به یک ربات است؟
+ */
+function isBotUserId(userId) {
+  return typeof userId === 'string' && userId.startsWith('bot:');
+}
+
+/**
  * ساخت یک اتاق جدید. سازنده به‌صورت خودکار روی seat صفر می‌شینه.
+ * اگه mode برابر 'AI' باشه، بلافاصله ۳ صندلی باقیمانده با ربات پر می‌شن
+ * (حالت تک‌نفره در برابر ۳ ربات).
+ *
  * @param {object} params
  * @param {string} params.creatorUserId
  * @param {string} [params.creatorDisplayName]
  * @param {'CASUAL'|'RANKED'|'PRIVATE'|'AI'} [params.mode]
+ * @param {'EASY'|'MEDIUM'|'HARD'} [params.botDifficulty] - فقط برای mode='AI'
  */
-async function createRoom({ creatorUserId, creatorDisplayName, mode = 'CASUAL' }) {
+async function createRoom({ creatorUserId, creatorDisplayName, mode = 'CASUAL', botDifficulty }) {
   if (!creatorUserId) {
     throw new RoomError('creatorUserId الزامیه');
   }
@@ -48,13 +87,22 @@ async function createRoom({ creatorUserId, creatorDisplayName, mode = 'CASUAL' }
     status: 'WAITING', // WAITING -> IN_PROGRESS -> FINISHED
     createdAt: new Date().toISOString(),
     seats: [
-      { seat: 0, userId: creatorUserId, displayName: creatorDisplayName || null, isBot: false },
-      { seat: 1, userId: null, displayName: null, isBot: false },
-      { seat: 2, userId: null, displayName: null, isBot: false },
-      { seat: 3, userId: null, displayName: null, isBot: false },
+      { seat: 0, userId: creatorUserId, displayName: creatorDisplayName || null, isBot: false, botDifficulty: null },
+      { seat: 1, userId: null, displayName: null, isBot: false, botDifficulty: null },
+      { seat: 2, userId: null, displayName: null, isBot: false, botDifficulty: null },
+      { seat: 3, userId: null, displayName: null, isBot: false, botDifficulty: null },
     ],
     game: null, // snapshot موتور بازی، بعد از start پر می‌شه
   };
+
+  if (mode === 'AI') {
+    const difficulty = normalizeBotDifficulty(botDifficulty);
+    for (const seat of room.seats) {
+      if (seat.userId === null) {
+        fillSeatWithBot(seat, difficulty);
+      }
+    }
+  }
 
   await saveRoom(room);
   return room;
@@ -107,7 +155,7 @@ async function joinRoomByInviteCode({ inviteCode, userId, displayName }) {
 }
 
 /**
- * خروج بازیکن از اتاق. اگه اتاق خالی بشه، حذف می‌شه.
+ * خروج بازیکن از اتاق. اگه اتاق خالی از انسان بشه (فقط ربات یا کاملاً خالی مونده باشه)، حذف می‌شه.
  */
 async function leaveRoom({ roomId, userId }) {
   const room = await requireRoom(roomId);
@@ -119,15 +167,85 @@ async function leaveRoom({ roomId, userId }) {
 
   seat.userId = null;
   seat.displayName = null;
+  seat.isBot = false;
+  seat.botDifficulty = null;
 
-  const isEmpty = room.seats.every((s) => s.userId === null);
-  if (isEmpty) {
+  const hasAnyHuman = room.seats.some((s) => s.userId !== null && !s.isBot);
+  if (!hasAnyHuman) {
     await deleteRoom(room.id, room.inviteCode);
     return null;
   }
 
   await saveRoom(room);
   return room;
+}
+
+/**
+ * جایگزین کردن یک seat خالی خاص با ربات (مثلاً وقتی میزبان دستی درخواست
+ * پرکردن یک صندلی خالی رو با ربات می‌ده، قبل از شروع بازی).
+ *
+ * @param {object} params
+ * @param {string} params.roomId
+ * @param {number} params.seat - شماره‌ی صندلی (۰ تا ۳)
+ * @param {'EASY'|'MEDIUM'|'HARD'} [params.difficulty]
+ */
+async function addBotToSeat({ roomId, seat, difficulty }) {
+  const room = await requireRoom(roomId);
+
+  if (room.status !== 'WAITING') {
+    throw new RoomError('فقط قبل از شروع بازی می‌شه ربات اضافه کرد');
+  }
+
+  const targetSeat = room.seats.find((s) => s.seat === seat);
+  if (!targetSeat) {
+    throw new RoomError('صندلی نامعتبره', 404);
+  }
+  if (targetSeat.userId !== null) {
+    throw new RoomError('این صندلی قبلاً پر شده', 409);
+  }
+
+  fillSeatWithBot(targetSeat, normalizeBotDifficulty(difficulty));
+
+  await saveRoom(room);
+  return room;
+}
+
+/**
+ * جایگزین کردن seat یک بازیکن غایب (که مدت طولانی قطع بوده) با ربات، در وسط
+ * یک بازی در حال اجرا (status IN_PROGRESS). بر خلاف addBotToSeat، این تابع
+ * برای بعد از شروع بازی طراحی شده و userId قبلی رو overwrite می‌کنه (بازیکن
+ * غایب اگه برگرده دیگه seat قبلی‌اش رو نداره - چون جاش گرفته شده).
+ *
+ * @param {object} params
+ * @param {string} params.roomId
+ * @param {number} params.seat
+ * @param {'EASY'|'MEDIUM'|'HARD'} [params.difficulty]
+ * @returns {Promise<object|null>} room به‌روزشده، یا null اگه seat دیگه نیاز به جایگزینی نداشت
+ */
+async function replaceAbsentPlayerWithBot({ roomId, seat, difficulty }) {
+  const room = await getRoom(roomId);
+  if (!room) {
+    return null; // اتاق ممکنه قبلاً حذف شده باشه
+  }
+
+  const targetSeat = room.seats.find((s) => s.seat === seat);
+  if (!targetSeat || targetSeat.isBot) {
+    return null; // یا صندلی پیدا نشد، یا از قبل ربات بوده (کاری لازم نیست)
+  }
+
+  fillSeatWithBot(targetSeat, normalizeBotDifficulty(difficulty));
+
+  await saveRoom(room);
+  return room;
+}
+
+/**
+ * آیا الان هر ۴ صندلی این روم با ربات پر شده (هیچ انسانی نمونده)؟
+ * برای جلوگیری از اجرای بی‌پایان یک بازی ربات-به-ربات روی سرور بعد از اینکه
+ * همه‌ی انسان‌ها (یکی‌یکی، از طریق ترک اتاق یا قطعی طولانی) خارج شدن.
+ */
+function isRoomAllBots(room) {
+  return room.seats.every((s) => s.isBot === true);
 }
 
 /**
@@ -151,6 +269,10 @@ async function startGame({ roomId }) {
 
   room.status = 'IN_PROGRESS';
   room.game = engine.toJSON();
+  // revealSequence رو جدا از snapshot موتور نگه می‌داریم چون فقط برای منطق
+  // انتخاب خال حکم توسط ربات لازمه (botRunner.js) و بخشی از state رسمی
+  // موتور بازی نیست؛ تا وقتی حکم انتخاب نشده معتبره.
+  room.game.lastRevealSequence = revealSequence;
 
   await saveRoom(room);
 
@@ -166,4 +288,10 @@ module.exports = {
   joinRoomByInviteCode,
   leaveRoom,
   startGame,
+  addBotToSeat,
+  replaceAbsentPlayerWithBot,
+  isBotUserId,
+  isRoomAllBots,
+  normalizeBotDifficulty,
+  DEFAULT_BOT_DIFFICULTY,
 };

@@ -1,6 +1,9 @@
 package com.hokm.platform.ui.room
 
 import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.hokm.platform.HokmApp
@@ -22,6 +25,8 @@ data class SeatInfo(
     val seat: Int,
     val username: String?,
     val isYou: Boolean,
+    val isBot: Boolean = false,
+    val botDifficulty: String? = null,
 )
 
 class RoomViewModel(application: Application) : AndroidViewModel(application) {
@@ -31,10 +36,10 @@ class RoomViewModel(application: Application) : AndroidViewModel(application) {
     private val _roomState = MutableStateFlow<RoomState?>(socketManager.roomState.value?.toRoomState())
     val roomState: StateFlow<RoomState?> = _roomState
 
-    var isLoading = false
+    var isLoading by mutableStateOf(false)
         private set
 
-    var errorMessage: String? = null
+    var errorMessage by mutableStateOf<String?>(null)
         private set
 
     init {
@@ -72,6 +77,8 @@ class RoomViewModel(application: Application) : AndroidViewModel(application) {
                     seat = seat.seat,
                     username = seat.username,
                     isYou = seat.seat == yourSeat,
+                    isBot = seat.isBot,
+                    botDifficulty = seat.botDifficulty,
                 )
             },
             playerCount = seats.count { it.username != null },
@@ -106,6 +113,22 @@ class RoomViewModel(application: Application) : AndroidViewModel(application) {
                 socketManager.startGame()
             } catch (e: Exception) {
                 errorMessage = e.message ?: "خطا در شروع بازی"
+            }
+        }
+    }
+
+    /**
+     * یک صندلی خالی رو با ربات پر می‌کنه. فقط میزبان (seat 0) اجازه‌ی این کار
+     * رو داره - بک‌اند هم همین قانون رو enforce می‌کنه، ولی چک سمت کلاینت هم
+     * برای فیدبک فوری‌تر مفیده.
+     */
+    fun addBot(seat: Int, difficulty: String? = null) {
+        viewModelScope.launch {
+            errorMessage = null
+            try {
+                socketManager.addBotToSeat(seat, difficulty)
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "خطا در افزودن ربات"
             }
         }
     }

@@ -3,11 +3,85 @@
 // all room state lives in Redis via room.service.js.
 
 const roomService = require('../services/room.service');
-const { saveRoom, getRoom } = require('../services/gameState.repository');
+const { saveRoom, getRoom, deleteRoom } = require('../services/gameState.repository');
 const { HokmRoundEngine, PHASES, PLAYERS_COUNT } = require('../game/hokm');
 const roomManager = require('./roomManager');
+const { scheduleBotTurnsIfNeeded } = require('./botRunner');
 
 const RECONNECT_TIMEOUT_MS = 60 * 1000; // 60 seconds to reconnect before seat is freed
+
+// roomId+seat → timeout handle، برای جایگزینی خودکار بازیکن غایب با ربات
+// وقتی یک بازیکن در وسط بازی قطع می‌شه، این تایمر شروع می‌شه؛ اگه قبل از
+// اتمامش (room:reconnect) برنگرده، صندلی‌اش با ربات پر می‌شه.
+const disconnectTimers = new Map();
+
+function disconnectTimerKey(roomId, seat) {
+  return `${roomId}:${seat}`;
+}
+
+function clearDisconnectTimer(roomId, seat) {
+  const key = disconnectTimerKey(roomId, seat);
+  const handle = disconnectTimers.get(key);
+  if (handle) {
+    clearTimeout(handle);
+    disconnectTimers.delete(key);
+  }
+}
+
+/**
+ * توابع broadcast رو به‌عنوان یک آبجکت واحد بسته‌بندی می‌کنه تا بشه بدون
+ * circular import به botRunner پاس داد.
+ */
+function makeBroadcastFns(io) {
+  return {
+    broadcastGameState: (ioArg, roomId) => broadcastGameState(ioArg, roomId),
+    broadcastRoomState: (ioArg, roomId) => broadcastRoomState(ioArg, roomId),
+    emitToRoom: (roomId, event, payload) => {
+      const sockets = roomManager.getRoomSockets(roomId);
+      for (const sid of sockets) {
+        const sio = io.sockets.sockets.get(sid);
+        if (sio) sio.emit(event, payload);
+      }
+    },
+  };
+}
+
+/**
+ * بعد از هر broadcast مهم صدا زده می‌شه تا اگه نوبت بعدی مال یک ربات باشه،
+ * خودکار اجرا بشه. خطاهای احتمالی رو فقط لاگ می‌کنه تا کل فلو کرش نکنه.
+ */
+function triggerBots(io, roomId) {
+  scheduleBotTurnsIfNeeded(io, roomId, makeBroadcastFns(io)).catch((err) => {
+    console.error(`[BotRunner] خطا در اجرای نوبت ربات برای room ${roomId}:`, err);
+  });
+}
+
+/**
+ * وقتی دیگه هیچ انسانی تو یک روم نمونده (همه‌ی seat ها ربات شدن)، روم رو کامل
+ * از Redis پاک می‌کنه تا بازی ربات-به-ربات تا ابد روی سرور اجرا نمونه. هر
+ * تایمر disconnect باقی‌مانده برای این روم رو هم لغو می‌کنه. اگه سوکتی هنوز
+ * (به‌اشتباه یا به‌خاطر race) به این روم وصل باشه، از room:state خالی مطلع می‌شه.
+ */
+async function deleteRoomAndStopBots(io, roomId, inviteCode) {
+  for (const key of Array.from(disconnectTimers.keys())) {
+    if (key.startsWith(`${roomId}:`)) {
+      clearTimeout(disconnectTimers.get(key));
+      disconnectTimers.delete(key);
+    }
+  }
+
+  await deleteRoom(roomId, inviteCode);
+
+  const sockets = roomManager.getRoomSockets(roomId);
+  for (const sid of sockets) {
+    const sio = io.sockets.sockets.get(sid);
+    if (sio) {
+      sio.emit('room:closed', { reason: 'ALL_PLAYERS_LEFT' });
+      sio.leave(roomId);
+    }
+    roomManager.removeSession(sid);
+  }
+}
 
 /**
  * Broadcast room state to all sockets in the room
@@ -77,10 +151,12 @@ function handleSocket(socket, io) {
       }
 
       const mode = data?.mode || 'CASUAL';
+      const botDifficulty = data?.botDifficulty;
       const room = await roomService.createRoom({
         creatorUserId: userId,
         creatorDisplayName: username,
         mode,
+        botDifficulty,
       });
 
       roomManager.trackSession(socket.id, room.id, 0, userId);
@@ -92,6 +168,9 @@ function handleSocket(socket, io) {
       // suspendCancellableCoroutine on the client hangs forever and the UI
       // never navigates to the room screen.
       if (typeof callback === 'function') callback({ roomId: room.id });
+
+      // اگه mode='AI' بوده، ممکنه همه‌ی صندلی‌ها همون لحظه پر شده باشن ولی
+      // بازی هنوز شروع نشده - چیزی برای اجرای ربات نیست تا game:start زده بشه.
     } catch (err) {
       emitError(socket, err.message, 'CREATE_ROOM_FAILED');
       if (typeof callback === 'function') callback({ error: err.message });
@@ -152,14 +231,83 @@ function handleSocket(socket, io) {
         return emitError(socket, 'You are not in any room', 'NOT_IN_ROOM');
       }
 
-      const { roomId } = session;
-      await roomService.leaveRoom({ roomId, userId });
-      roomManager.removeSession(socket.id);
-      socket.leave(roomId);
+      const { roomId, seat } = session;
+      clearDisconnectTimer(roomId, seat);
 
-      broadcastRoomState(io, roomId);
+      const room = await getRoom(roomId);
+
+      if (room && room.status === 'IN_PROGRESS') {
+        // بازیکن وسط یک بازی در حال اجرا داره صراحتاً خارج می‌شه. برخلاف
+        // قطعی ناخواسته (disconnect)، اینجا نیازی به فرصت ۶۰ ثانیه‌ای برای
+        // بازگشت نیست - چون این یک تصمیم آگاهانه‌ست. صندلی رو نباید خالی
+        // بذاریم (وگرنه اگه نوبتش برسه، بازی برای بقیه برای همیشه گیر
+        // می‌کنه)، پس بلافاصله با یک ربات جایگزینش می‌کنیم.
+        roomManager.removeSession(socket.id);
+        socket.leave(roomId);
+
+        const updatedRoom = await roomService.replaceAbsentPlayerWithBot({
+          roomId,
+          seat,
+          difficulty: roomService.DEFAULT_BOT_DIFFICULTY,
+        });
+
+        if (updatedRoom) {
+          if (roomService.isRoomAllBots(updatedRoom)) {
+            // دیگه هیچ انسانی تو این روم نمونده - بی‌فایده‌ست بازی
+            // ربات-به-ربات رو تا ابد روی سرور اجرا نگه داریم.
+            await deleteRoomAndStopBots(io, roomId, updatedRoom.inviteCode);
+          } else {
+            broadcastRoomState(io, roomId);
+            triggerBots(io, roomId);
+          }
+        }
+      } else {
+        await roomService.leaveRoom({ roomId, userId });
+        roomManager.removeSession(socket.id);
+        socket.leave(roomId);
+
+        broadcastRoomState(io, roomId);
+      }
     } catch (err) {
       emitError(socket, err.message, 'LEAVE_ROOM_FAILED');
+    }
+  });
+
+  /**
+   * میزبان یک صندلی خالی رو با ربات پر می‌کنه (قبل از شروع بازی).
+   * data: { seat: number, difficulty?: 'EASY'|'MEDIUM'|'HARD' }
+   */
+  socket.on('room:add_bot', async (data, callback) => {
+    try {
+      const session = roomManager.getSession(socket.id);
+      if (!session) {
+        emitError(socket, 'You are not in any room', 'NOT_IN_ROOM');
+        if (typeof callback === 'function') callback({ error: 'You are not in any room' });
+        return;
+      }
+
+      if (session.seat !== 0) {
+        emitError(socket, 'Only the room host can add a bot', 'NOT_HOST');
+        if (typeof callback === 'function') callback({ error: 'Only the room host can add a bot' });
+        return;
+      }
+
+      const { roomId } = session;
+      const seat = data?.seat;
+      if (typeof seat !== 'number') {
+        emitError(socket, 'seat is required', 'INVALID_PARAMS');
+        if (typeof callback === 'function') callback({ error: 'seat is required' });
+        return;
+      }
+
+      const room = await roomService.addBotToSeat({ roomId, seat, difficulty: data?.difficulty });
+
+      broadcastRoomState(io, roomId);
+
+      if (typeof callback === 'function') callback({ roomId: room.id });
+    } catch (err) {
+      emitError(socket, err.message, 'ADD_BOT_FAILED');
+      if (typeof callback === 'function') callback({ error: err.message });
     }
   });
 
@@ -193,6 +341,9 @@ function handleSocket(socket, io) {
 
       // Broadcast individual game states (each player sees only their hand)
       broadcastGameState(io, roomId);
+
+      // اگه حاکم یا نفر بعدی ربات باشه، نوبتش رو خودکار اجرا کن
+      triggerBots(io, roomId);
     } catch (err) {
       emitError(socket, err.message, 'START_GAME_FAILED');
     }
@@ -241,6 +392,9 @@ function handleSocket(socket, io) {
       }
 
       broadcastGameState(io, roomId);
+
+      // نوبت بعد از انتخاب حکم ممکنه مال یک ربات باشه
+      triggerBots(io, roomId);
     } catch (err) {
       emitError(socket, err.message, 'CHOOSE_HOKM_FAILED');
     }
@@ -325,6 +479,11 @@ function handleSocket(socket, io) {
 
       // Broadcast updated game state to each player
       broadcastGameState(io, roomId);
+
+      // نوبت بعدی (اگه دور تموم نشده باشه) ممکنه مال یک ربات باشه
+      if (!result.roundOver) {
+        triggerBots(io, roomId);
+      }
     } catch (err) {
       emitError(socket, err.message, 'PLAY_CARD_FAILED');
     }
@@ -352,6 +511,9 @@ function handleSocket(socket, io) {
         return emitError(socket, 'You have no seat in this room', 'NO_SEAT');
       }
 
+      // بازیکن قبل از تموم شدن تایمر برگشته - جلوی جایگزینی با ربات رو بگیر
+      clearDisconnectTimer(roomId, seat.seat);
+
       roomManager.trackSession(socket.id, roomId, seat.seat, userId);
       socket.join(roomId);
 
@@ -378,8 +540,47 @@ function handleSocket(socket, io) {
   socket.on('disconnect', (reason) => {
     const session = roomManager.removeSession(socket.id);
     if (session) {
-      console.log(`[Socket] Player ${userId} disconnected from room ${session.roomId} (${reason})`);
-      broadcastRoomState(io, session.roomId);
+      const { roomId, seat } = session;
+      console.log(`[Socket] Player ${userId} disconnected from room ${roomId} (${reason})`);
+      broadcastRoomState(io, roomId);
+
+      // اگه بازی در حال اجراست، یک تایمر ۶۰ ثانیه‌ای برای بازگشت بازیکن شروع کن؛
+      // اگه برنگشت (room:reconnect صدا زده نشد)، صندلی‌اش با ربات پر می‌شه تا
+      // بازی برای بقیه‌ی بازیکنان معطل نمونه.
+      getRoom(roomId).then((room) => {
+        if (!room || room.status !== 'IN_PROGRESS') return;
+
+        clearDisconnectTimer(roomId, seat);
+        const key = disconnectTimerKey(roomId, seat);
+        const handle = setTimeout(async () => {
+          disconnectTimers.delete(key);
+          try {
+            // اگه بازیکن در همین فاصله از یک socket دیگه وصل شده باشه، دیگه کاری لازم نیست
+            if (roomManager.isUserInRoom(userId, roomId)) return;
+
+            const updatedRoom = await roomService.replaceAbsentPlayerWithBot({
+              roomId,
+              seat,
+              difficulty: roomService.DEFAULT_BOT_DIFFICULTY,
+            });
+
+            if (updatedRoom) {
+              if (roomService.isRoomAllBots(updatedRoom)) {
+                // دیگه هیچ انسانی تو این روم نمونده - بی‌فایده‌ست بازی
+                // ربات-به-ربات رو تا ابد روی سرور اجرا نگه داریم.
+                await deleteRoomAndStopBots(io, roomId, updatedRoom.inviteCode);
+              } else {
+                broadcastRoomState(io, roomId);
+                triggerBots(io, roomId);
+              }
+            }
+          } catch (err) {
+            console.error(`[Socket] خطا در جایگزینی بازیکن غایب با ربات (room ${roomId}, seat ${seat}):`, err);
+          }
+        }, RECONNECT_TIMEOUT_MS);
+
+        disconnectTimers.set(key, handle);
+      });
     } else {
       console.log(`[Socket] User disconnected: ${username} (${reason})`);
     }

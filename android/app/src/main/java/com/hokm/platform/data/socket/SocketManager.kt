@@ -93,9 +93,11 @@ class SocketManager(private val tokenManager: TokenManager) {
     // Client → Server emissions
     // =========================================================================
 
-    suspend fun createRoom(): String {
+    suspend fun createRoom(mode: String = "CASUAL", botDifficulty: String? = null): String {
         ensureConnected()
-        return suspendEmitWithAck(SocketEvents.ROOM_CREATE, JSONObject().put("mode", "CASUAL"))
+        val data = JSONObject().put("mode", mode)
+        botDifficulty?.let { data.put("botDifficulty", it) }
+        return suspendEmitWithAck(SocketEvents.ROOM_CREATE, data)
     }
 
     suspend fun joinRoom(roomId: String? = null, inviteCode: String? = null): String {
@@ -130,6 +132,18 @@ class SocketManager(private val tokenManager: TokenManager) {
         socket?.emit(SocketEvents.ROOM_RECONNECT, JSONObject().put("roomId", roomId))
     }
 
+    /**
+     * میزبان یک صندلی خالی رو با ربات پر می‌کنه (فقط قبل از شروع بازی).
+     * @param seat شماره‌ی صندلی (۰ تا ۳)
+     * @param difficulty سطح ربات؛ اگه null باشه، بک‌اند از پیش‌فرض MEDIUM استفاده می‌کنه.
+     */
+    suspend fun addBotToSeat(seat: Int, difficulty: String? = null): String {
+        ensureConnected()
+        val data = JSONObject().put("seat", seat)
+        difficulty?.let { data.put("difficulty", it) }
+        return suspendEmitWithAck(SocketEvents.ROOM_ADD_BOT, data)
+    }
+
     // =========================================================================
     // Server → Client listeners
     // =========================================================================
@@ -161,9 +175,10 @@ class SocketManager(private val tokenManager: TokenManager) {
 
         s.on(SocketEvents.ERROR) { args ->
             val data = args.firstOrNull() as? JSONObject
-            val message = data?.optString("message") ?: "Unknown error"
+            val message = data?.optString("message") ?: "خطای ناشناخته"
             val code = data?.optString("code") ?: ""
             Log.w(TAG, "Error: $message ($code)")
+            coroutineScopeEmit(_errors, message)
         }
 
         s.on(SocketEvents.ROOM_STATE) { args ->
@@ -206,6 +221,19 @@ class SocketManager(private val tokenManager: TokenManager) {
             val winningTeam = data?.optInt("winningTeam") ?: -1
             Log.d(TAG, "Round over: team $winningTeam wins")
         }
+
+        // سرور وقتی همه‌ی seat های یک روم به ربات تبدیل بشن (مثلاً همه‌ی
+        // بازیکن‌های واقعی یکی‌یکی وسط بازی خارج شدن) اون روم رو کامل پاک
+        // می‌کنه. در عمل این رویداد تقریباً هیچ‌وقت به یک سوکت انسانی نمی‌رسه
+        // (چون تا وقتی یک انسان وصله، seat خودش هیچ‌وقت ربات نمی‌شه)، ولی
+        // به‌عنوان یک حالت دفاعی، state محلی رو پاک می‌کنیم تا کلاینت گیر نکنه.
+        s.on(SocketEvents.ROOM_CLOSED) { args ->
+            Log.d(TAG, "Room closed by server (all players left)")
+            _roomState.value = null
+            _gameState.value = null
+            currentRoomId = null
+            currentSeat = -1
+        }
     }
 
     // =========================================================================
@@ -232,6 +260,8 @@ class SocketManager(private val tokenManager: TokenManager) {
                         userId = seatObj.optNullableString("userId"),
                         username = seatObj.optNullableString("displayName")
                             ?: seatObj.optNullableString("username"),
+                        isBot = seatObj.optBoolean("isBot", false),
+                        botDifficulty = seatObj.optNullableString("botDifficulty"),
                     )
                 )
             }

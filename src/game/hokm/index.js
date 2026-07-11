@@ -8,6 +8,7 @@ const trickRules = require('./trickRules');
 const scoring = require('./scoring');
 const turnOrder = require('./turnOrder');
 const { HokmRoundEngine, PHASES, GameStateError } = require('./gameEngine');
+const bot = require('./bot');
 
 module.exports = {
   ...constants,
@@ -20,4 +21,5 @@ module.exports = {
   HokmRoundEngine,
   PHASES,
   GameStateError,
+  bot,
 };

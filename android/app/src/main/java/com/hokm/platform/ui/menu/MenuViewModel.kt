@@ -49,12 +49,12 @@ class MenuViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun createRoom(onSuccess: (String) -> Unit) {
+    fun createRoom(mode: String = "CASUAL", onSuccess: (String) -> Unit) {
         viewModelScope.launch {
             isLoading = true
             errorMessage = null
             try {
-                val roomId = socketManager.createRoom()
+                val roomId = socketManager.createRoom(mode = mode)
                 onSuccess(roomId)
             } catch (e: Exception) {
                 errorMessage = e.message ?: "خطا در ساخت اتاق"

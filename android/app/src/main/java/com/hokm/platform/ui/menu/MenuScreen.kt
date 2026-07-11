@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Login
+import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -113,7 +114,16 @@ fun MenuScreen(
             CreateRoomCard(
                 enabled = !viewModel.isLoading,
                 onClick = {
-                    viewModel.createRoom { roomId -> onNavigateToRoom(roomId) }
+                    viewModel.createRoom(mode = "CASUAL") { roomId -> onNavigateToRoom(roomId) }
+                },
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            PlayWithBotsCard(
+                enabled = !viewModel.isLoading,
+                onClick = {
+                    viewModel.createRoom(mode = "AI") { roomId -> onNavigateToRoom(roomId) }
                 },
             )
 
@@ -272,6 +282,52 @@ private fun CreateRoomCard(enabled: Boolean, onClick: () -> Unit) {
                 )
             }
             Icon(imageVector = Icons.Filled.Groups, contentDescription = null, tint = Color.White.copy(alpha = 0.9f))
+        }
+    }
+}
+
+/** بازی سریع تک‌نفره در برابر ۳ ربات - بدون نیاز به دعوت کردن کسی. */
+@Composable
+private fun PlayWithBotsCard(enabled: Boolean, onClick: () -> Unit) {
+    Card(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(6.dp, RoundedCornerShape(18.dp), spotColor = Color(0xFF5B21B6).copy(alpha = 0.5f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Brush.linearGradient(colors = listOf(Color(0xFF7C3AED), Color(0xFF5B21B6))))
+                .padding(vertical = 16.dp, horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(imageVector = Icons.Filled.SmartToy, contentDescription = null, tint = Color.White)
+            }
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "بازی سریع با ربات",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "همین حالا در برابر ۳ ربات بازی کن",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.85f),
+                )
+            }
         }
     }
 }
