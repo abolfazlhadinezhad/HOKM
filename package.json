@@ -11,7 +11,8 @@
     "prisma:studio": "prisma studio",
     "prisma:seed": "node prisma/seed.js",
     "prisma:test": "node prisma/test-queries.js",
-    "prisma:generate": "prisma generate"
+    "prisma:generate": "prisma generate",
+    "season:rotate": "node scripts/rotateSeason.js"
   },
   "keywords": [],
   "author": "",

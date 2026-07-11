@@ -66,10 +66,15 @@ data class SeatView(
     val isBot: Boolean = false,
 )
 
-/** خروجی رویداد game:match_over - وقتی یک تیم به ۷ ست برسه و کل بازی تموم بشه. */
+/**
+ * خروجی رویداد game:match_over - وقتی یک تیم به ۷ ست برسه و کل بازی تموم بشه.
+ * rankChanges فقط برای بازی‌های RANKED پر می‌شه؛ برای CASUAL/AI همیشه null هست
+ * (سرور به‌ازای این حالت‌ها اصلاً امتیازی محاسبه نمی‌کنه).
+ */
 data class MatchResult(
     val winningTeam: Int,
     val setsWon: List<Int> = emptyList(),
+    val rankChanges: List<RankChange>? = null,
 )
 
 /**

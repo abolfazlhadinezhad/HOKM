@@ -11,7 +11,13 @@ import java.util.concurrent.TimeUnit
 
 object ApiClient {
 
-    fun create(tokenManager: TokenManager): AuthApi {
+    /**
+     * یک نمونه‌ی Retrofit مشترک می‌سازه (همون OkHttpClient با auth interceptor
+     * برای همه‌ی سرویس‌ها به اشتراک گذاشته می‌شه). سرویس‌های Retrofit جدید
+     * (مثل RankApi) رو با retrofit.create(...) از همین نمونه بساز، نیازی به
+     * OkHttpClient/Retrofit.Builder جدید نیست.
+     */
+    private fun buildRetrofit(tokenManager: TokenManager): Retrofit {
         val authInterceptor = Interceptor { chain ->
             val original = chain.request()
             if (original.header("Authorization") != null) {
@@ -44,12 +50,18 @@ object ApiClient {
             .writeTimeout(30, TimeUnit.SECONDS)
             .build()
 
-        val retrofit = Retrofit.Builder()
+        return Retrofit.Builder()
             .baseUrl(BuildConfig.BASE_URL)
             .client(client)
             .addConverterFactory(GsonConverterFactory.create())
             .build()
+    }
 
-        return retrofit.create(AuthApi::class.java)
+    fun create(tokenManager: TokenManager): AuthApi {
+        return buildRetrofit(tokenManager).create(AuthApi::class.java)
+    }
+
+    fun createRankApi(tokenManager: TokenManager): RankApi {
+        return buildRetrofit(tokenManager).create(RankApi::class.java)
     }
 }

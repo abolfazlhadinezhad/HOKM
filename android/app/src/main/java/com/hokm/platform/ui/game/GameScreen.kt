@@ -263,6 +263,7 @@ fun GameScreen(
             MatchOverOverlay(
                 result = result,
                 yourTeam = state?.yourTeam ?: -1,
+                yourSeat = state?.yourSeat ?: -1,
                 onLeave = {
                     viewModel.leaveGame()
                     onLeaveGame()
@@ -449,9 +450,13 @@ private fun RoundOverOverlay(
 private fun MatchOverOverlay(
     result: com.hokm.platform.domain.MatchResult,
     yourTeam: Int,
+    yourSeat: Int,
     onLeave: () -> Unit,
 ) {
     val youWon = result.winningTeam == yourTeam
+    // تغییر امتیازی که مخصوص همین بازیکنه (اگه بازی RANKED نبوده، rankChanges اصلاً null هست).
+    val yourRankChange = result.rankChanges?.find { it.seat == yourSeat }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -478,10 +483,72 @@ private fun MatchOverOverlay(
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
+
+            if (yourRankChange != null) {
+                Spacer(modifier = Modifier.height(20.dp))
+                RankChangeCard(yourRankChange)
+            }
+
             Spacer(modifier = Modifier.height(24.dp))
             androidx.compose.material3.Button(onClick = onLeave) {
                 Text(text = "بازگشت به منو")
             }
+        }
+    }
+}
+
+/** نمایش تغییر امتیاز ELO و لیگ بعد از یک بازی RANKED - فقط وقتی rankChanges موجوده. */
+@Composable
+private fun RankChangeCard(change: com.hokm.platform.domain.RankChange) {
+    val eloColor = when {
+        change.eloChange > 0 -> com.hokm.platform.ui.theme.Green400
+        change.eloChange < 0 -> com.hokm.platform.ui.theme.Red400
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val eloText = if (change.eloChange >= 0) "+${change.eloChange}" else "${change.eloChange}"
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+            .padding(vertical = 14.dp, horizontal = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "${change.eloBefore} ← ${change.eloAfter}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = eloText,
+                style = MaterialTheme.typography.titleMedium,
+                color = eloColor,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+
+        if (change.didPromote || change.didDemote) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = if (change.didPromote) {
+                    "🎉 ارتقا به لیگ ${change.tierAfter.displayName}"
+                } else {
+                    "افت به لیگ ${change.tierAfter.displayName}"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (change.didPromote) change.tierAfter.color else MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.SemiBold,
+            )
+        } else {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "لیگ ${change.tierAfter.displayName}",
+                style = MaterialTheme.typography.bodySmall,
+                color = change.tierAfter.color,
+            )
         }
     }
 }

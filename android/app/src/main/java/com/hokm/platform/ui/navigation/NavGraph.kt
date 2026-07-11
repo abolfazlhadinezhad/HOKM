@@ -17,6 +17,7 @@ import com.hokm.platform.ui.game.GameScreen
 import com.hokm.platform.ui.login.LoginScreen
 import com.hokm.platform.ui.login.OtpScreen
 import com.hokm.platform.ui.menu.MenuScreen
+import com.hokm.platform.ui.rank.RankScreen
 import com.hokm.platform.ui.room.RoomScreen
 
 object Routes {
@@ -25,6 +26,7 @@ object Routes {
     const val MENU = "menu"
     const val ROOM = "room/{roomId}?mode={mode}"
     const val GAME = "game/{roomId}"
+    const val RANK = "rank"
 
     fun otp(phoneNumber: String) = "otp/$phoneNumber"
     // mode مثلاً "AI" یا "CASUAL" - برای این‌که RoomScreen بدونه آیا اتاق سریع در برابر
@@ -87,11 +89,20 @@ fun HokmNavGraph() {
                 onNavigateToRoom = { roomId, mode ->
                     navController.navigate(Routes.room(roomId, mode))
                 },
+                onNavigateToRank = {
+                    navController.navigate(Routes.RANK)
+                },
                 onLogout = {
                     navController.navigate(Routes.LOGIN) {
                         popUpTo(0) { inclusive = true }
                     }
                 },
+            )
+        }
+
+        composable(Routes.RANK) {
+            RankScreen(
+                onBack = { navController.popBackStack() },
             )
         }
 

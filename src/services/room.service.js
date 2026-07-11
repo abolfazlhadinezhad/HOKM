@@ -274,6 +274,8 @@ async function startGame({ roomId }) {
   // انتخاب خال حکم توسط ربات لازمه (botRunner.js) و بخشی از state رسمی
   // موتور بازی نیست؛ تا وقتی حکم انتخاب نشده معتبره.
   room.game.lastRevealSequence = revealSequence;
+  // زمان شروع match - برای محاسبه‌ی durationSeconds موقع ثبت نتیجه‌ی رنک (فاز ۹)
+  room.game.startedAt = new Date().toISOString();
 
   await saveRoom(room);
 

@@ -4,6 +4,8 @@ import android.util.Log
 import com.hokm.platform.BuildConfig
 import com.hokm.platform.domain.GameState
 import com.hokm.platform.domain.MatchResult
+import com.hokm.platform.domain.RankChange
+import com.hokm.platform.domain.RankTier
 import com.hokm.platform.domain.RoomStateUpdate
 import com.hokm.platform.domain.SeatInfo
 import com.hokm.platform.domain.toGameState
@@ -289,7 +291,33 @@ class SocketManager(private val tokenManager: TokenManager) {
                 val maxIndex = jsonObjectKeys(setsWonRaw).mapNotNull { it.toIntOrNull() }.maxOrNull() ?: -1
                 (0..maxIndex).map { team -> setsWonRaw.optInt(team.toString(), 0) }
             } else emptyList()
-            coroutineScopeEmit(_matchOver, MatchResult(winningTeam = winningTeam, setsWon = setsWon))
+
+            // rankChanges فقط برای بازی‌های RANKED پر می‌شه؛ برای CASUAL/AI و در
+            // صورت خطای ثبت رتبه سمت سرور، این فیلد null یا غایب می‌مونه.
+            val rankChangesRaw = data?.optJSONArray("rankChanges")
+            val rankChanges = if (rankChangesRaw != null) {
+                (0 until rankChangesRaw.length()).mapNotNull { i ->
+                    val entry = rankChangesRaw.optJSONObject(i) ?: return@mapNotNull null
+                    RankChange(
+                        userId = entry.optString("userId"),
+                        seat = entry.optInt("seat", -1),
+                        team = entry.optInt("team", -1),
+                        didWin = entry.optBoolean("didWin", false),
+                        eloBefore = entry.optInt("eloBefore", 0),
+                        eloAfter = entry.optInt("eloAfter", 0),
+                        eloChange = entry.optInt("eloChange", 0),
+                        tierBefore = RankTier.fromRaw(entry.optString("tierBefore")),
+                        tierAfter = RankTier.fromRaw(entry.optString("tierAfter")),
+                        gamesPlayed = entry.optInt("gamesPlayed", 0),
+                        gamesWon = entry.optInt("gamesWon", 0),
+                    )
+                }
+            } else null
+
+            coroutineScopeEmit(
+                _matchOver,
+                MatchResult(winningTeam = winningTeam, setsWon = setsWon, rankChanges = rankChanges),
+            )
         }
 
         // سرور وقتی همه‌ی seat های یک روم به ربات تبدیل بشن (مثلاً همه‌ی

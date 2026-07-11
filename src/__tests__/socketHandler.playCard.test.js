@@ -17,6 +17,13 @@ jest.mock('../sockets/botRunner', () => ({
   scheduleBotTurnsIfNeeded: jest.fn().mockResolvedValue(undefined),
 }));
 
+// rank.service (فاز ۹) به دیتابیس Postgres وصل می‌شه - اینجا mock می‌شه چون این
+// فایل فقط مسیر بازیکن انسانی/موتور بازی رو تست می‌کنه، نه ثبت رتبه. تست‌های
+// اختصاصی هوک رنک در socketHandler.rankedMatch.test.js هستن.
+jest.mock('../services/rank.service', () => ({
+  applyRankedMatchResult: jest.fn().mockResolvedValue({ seasonId: null, playerResults: [] }),
+}));
+
 const { getRoom, saveRoom } = require('../services/gameState.repository');
 const roomManager = require('../sockets/roomManager');
 const handleSocket = require('../sockets/socketHandler');

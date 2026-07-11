@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Login
@@ -27,6 +28,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -49,6 +51,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.hokm.platform.domain.RankSummary
 import com.hokm.platform.ui.theme.Blue500
 import com.hokm.platform.ui.theme.Blue700
 import com.hokm.platform.ui.theme.Dark800
@@ -58,6 +61,7 @@ import com.hokm.platform.ui.theme.Green500
 @Composable
 fun MenuScreen(
     onNavigateToRoom: (String, String) -> Unit,
+    onNavigateToRank: () -> Unit,
     onLogout: () -> Unit,
     viewModel: MenuViewModel = viewModel(),
 ) {
@@ -66,6 +70,7 @@ fun MenuScreen(
 
     LaunchedEffect(Unit) {
         viewModel.loadUser()
+        viewModel.loadRankSummary()
     }
 
     LaunchedEffect(viewModel.sessionExpired) {
@@ -109,9 +114,18 @@ fun MenuScreen(
             UserGreetingCard(
                 username = viewModel.user?.username,
                 isLoading = viewModel.isLoading && viewModel.user == null,
+                rankSummary = viewModel.rankSummary,
+                onNavigateToRank = onNavigateToRank,
             )
 
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+
+            RankAccessCard(
+                rankSummary = viewModel.rankSummary,
+                onClick = onNavigateToRank,
+            )
+
+            Spacer(modifier = Modifier.height(20.dp))
 
             CreateRoomCard(
                 enabled = !viewModel.isLoading,
@@ -284,7 +298,12 @@ private fun BrandHeader() {
 }
 
 @Composable
-private fun UserGreetingCard(username: String?, isLoading: Boolean) {
+private fun UserGreetingCard(
+    username: String?,
+    isLoading: Boolean,
+    rankSummary: RankSummary?,
+    onNavigateToRank: () -> Unit,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -310,7 +329,7 @@ private fun UserGreetingCard(username: String?, isLoading: Boolean) {
             )
         }
         Spacer(modifier = Modifier.width(14.dp))
-        Column {
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = "خوش اومدی",
                 style = MaterialTheme.typography.bodySmall,
@@ -324,6 +343,33 @@ private fun UserGreetingCard(username: String?, isLoading: Boolean) {
                     text = username ?: "بازیکن",
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onBackground,
+                )
+            }
+        }
+
+        // بج کوچیک لیگ - با تپ روی نام کاربری/بج، مستقیم به صفحه‌ی آمار/رنک می‌ره.
+        // rankSummary تا وقتی درخواست تموم نشده null هست؛ در اون حالت فقط یک آیکون خنثی نشون داده می‌شه.
+        IconButton(onClick = onNavigateToRank) {
+            if (rankSummary != null) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(rankSummary.tier.color.copy(alpha = 0.18f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.EmojiEvents,
+                        contentDescription = rankSummary.tier.displayName,
+                        tint = rankSummary.tier.color,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            } else {
+                Icon(
+                    imageVector = Icons.Filled.EmojiEvents,
+                    contentDescription = "رتبه و آمار",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -372,6 +418,57 @@ private fun CreateRoomCard(enabled: Boolean, onClick: () -> Unit) {
                 )
             }
             Icon(imageVector = Icons.Filled.Groups, contentDescription = null, tint = Color.White.copy(alpha = 0.9f))
+        }
+    }
+}
+
+/** دسترسی سریع به صفحه‌ی آمار/رنک از منوی اصلی - خلاصه‌ی لیگ و امتیاز جاری رو هم نشون می‌ده. */
+@Composable
+private fun RankAccessCard(rankSummary: RankSummary?, onClick: () -> Unit) {
+    Card(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.05f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 14.dp, horizontal = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background((rankSummary?.tier?.color ?: Color(0xFFCD7F32)).copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.EmojiEvents,
+                    contentDescription = null,
+                    tint = rankSummary?.tier?.color ?: Color(0xFFCD7F32),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "رتبه و آمار من",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = if (rankSummary != null) {
+                        "${rankSummary.tier.displayName} · ${rankSummary.eloScore} امتیاز"
+                    } else {
+                        "دیدن لیگ، امتیاز و لیدربرد"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }

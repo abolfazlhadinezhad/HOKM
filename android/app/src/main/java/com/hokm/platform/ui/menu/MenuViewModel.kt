@@ -7,12 +7,14 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.hokm.platform.HokmApp
+import com.hokm.platform.domain.RankSummary
 import com.hokm.platform.domain.User
 import kotlinx.coroutines.launch
 
 class MenuViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as HokmApp
     private val authRepository = app.container.authRepository
+    private val rankRepository = app.container.rankRepository
     private val socketManager = app.container.socketManager
 
     var user by mutableStateOf<User?>(null)
@@ -25,6 +27,11 @@ class MenuViewModel(application: Application) : AndroidViewModel(application) {
         private set
 
     var sessionExpired by mutableStateOf(false)
+        private set
+
+    // خلاصه‌ی رتبه برای نمایش فشرده در منو - خطای این درخواست عمداً نادیده گرفته
+    // می‌شه (rankSummary همون null می‌مونه) چون نبود این کارت نباید کل منو رو خراب کنه.
+    var rankSummary by mutableStateOf<RankSummary?>(null)
         private set
 
     fun loadUser() {
@@ -45,6 +52,16 @@ class MenuViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     sessionExpired = true
                 }
+            }
+        }
+    }
+
+    fun loadRankSummary() {
+        viewModelScope.launch {
+            try {
+                rankSummary = rankRepository.getMyRank()
+            } catch (_: Exception) {
+                // Best effort - کارت رنک تو منو صرفاً یه پیش‌نمایشه، شکست خوردنش نباید مانع بقیه‌ی منو بشه.
             }
         }
     }

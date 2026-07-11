@@ -300,3 +300,126 @@ curl -X POST http://localhost:3000/api/auth/logout `
 ## مرحله‌ی بعدی
 
 بعد از این‌که فلوی بالا رو با curl یا Postman تست کردی و همه‌چیز درست بود، فاز ۳ تمومه. مرحله‌ی بعد **فاز ۴ — منطق بازی حکم (فقط بک‌اند)** هست.
+
+---
+
+# فاز ۹ — سیستم رنک و امتیازدهی
+
+## خلاصه
+
+وقتی یک بازی با `mode: 'RANKED'` تموم می‌شه (یک تیم به ۷ ست می‌رسه)، `socketHandler.js` خودکار سرویس `rank.service.js` رو صدا می‌زنه تا:
+
+1. یک `GameSession` + `GameResult` + `GameResultPlayer` در Postgres ثبت کنه (تاریخچه‌ی دائمی بازی).
+2. امتیاز ELO هر ۴ بازیکن انسانی رو طبق فرمول استاندارد ELO (تیمی) به‌روزرسانی کنه.
+3. لیگ (`RankTier`: BRONZE → SILVER → GOLD → DIAMOND → MASTER) هر بازیکن رو بر اساس امتیاز جدید تنظیم کنه.
+
+بازی‌های `CASUAL` و `AI` هرگز روی امتیاز اثر نمی‌ذارن؛ فقط `RANKED`. بازیکن‌های ربات (`isBot: true`) از محاسبه‌ی امتیاز و ثبت رکورد حذف می‌شن - ربات‌ها رتبه ندارن.
+
+## فرمول ELO
+
+```
+expectedScore(A, B) = 1 / (1 + 10^((eloB - eloA) / 400))
+eloChange = round(K * (actualScore - expectedScore))
+```
+
+- `K = 32` (ضریب حساسیت - هر چی بزرگ‌تر، تغییر امتیاز هر بازی بزرگ‌تر)
+- `actualScore` همیشه `1` برای تیم برنده و `0` برای تیم بازنده (نه امتیاز عددی مثل شطرنج، چون حکم بازی برد/باخت مطلقه)
+- امتیاز هر **تیم** به‌جای هر بازیکن جداگانه محاسبه می‌شه: میانگین ELO دو بازیکن هم‌تیمی به‌عنوان "rating تیم" در فرمول استفاده می‌شه، بعد همون `eloChange` به هر دو بازیکن تیم اعمال می‌شه.
+- امتیاز پایه‌ی هر بازیکن جدید: `1000`.
+
+## دسته‌بندی لیگ (Tier)
+
+| لیگ | حداقل امتیاز |
+|---|---|
+| BRONZE | ۰ |
+| SILVER | ۱۱۰۰ |
+| GOLD | ۱۲۵۰ |
+| DIAMOND | ۱۵۰۰ |
+| MASTER | ۱۸۰۰ |
+
+## فصل (Season)
+
+- همیشه دقیقاً یک فصل با `isActive: true` وجود داره؛ اگه سرور برای اولین بار بالا بیاد و هیچ فصلی نساخته باشی، اولین درخواست رنک خودکار یک فصل ۹۰روزه می‌سازه.
+- `UserRank` هر کاربر **per-season** ذخیره می‌شه (کلید مرکب `userId+seasonId+gameType`) - یعنی امتیاز هر فصل جدا از فصل‌های قبلیه و فصل‌های قبلی برای آرشیو/تاریخچه باقی می‌مونن.
+- برای بستن فصل جاری و شروع فصل جدید (امتیاز همه از نو از ۱۰۰۰ شروع می‌شه چون UserRank فصل جدید تازه ساخته می‌شه):
+  ```bash
+  npm run season:rotate            # فصل ۹۰ روزه (پیش‌فرض)
+  npm run season:rotate -- 30       # فصل ۳۰ روزه سفارشی
+  ```
+  این دستور رو می‌شه با یک cron job در سرور واقعی زمان‌بندی کرد.
+
+## API Endpoints
+
+| Method | Endpoint | نیاز به لاگین | توضیح |
+|---|---|---|---|
+| GET | `/api/rank/season` | خیر | اطلاعات فصل جاری (نام، تاریخ شروع/پایان) |
+| GET | `/api/rank/me` | بله | رتبه/آمار کاربر جاری (ELO، لیگ، تعداد بازی/برد، winRate، جایگاه در لیدربرد جهانی) |
+| GET | `/api/rank/users/:userId` | خیر | رتبه/آمار یک کاربر دلخواه (برای دیدن پروفایل بازیکنان دیگه) |
+| GET | `/api/rank/leaderboard?limit=&offset=` | خیر | لیدربرد جهانی فصل جاری (صفحه‌بندی‌شده، پیش‌فرض ۵۰ نفر) |
+| GET | `/api/rank/leaderboard/friends` | بله | لیدربرد محدود به دوستان کاربر جاری (بر اساس `Friendship` از فاز ۱۱) |
+
+### نمونه پاسخ `GET /api/rank/me`
+
+```json
+{
+  "season": { "id": "...", "name": "فصل ۱", "startDate": "...", "endDate": "..." },
+  "eloScore": 1240,
+  "tier": "SILVER",
+  "gamesPlayed": 18,
+  "gamesWon": 11,
+  "winRate": 61.1,
+  "globalRank": 42
+}
+```
+
+### نمونه پاسخ `GET /api/rank/leaderboard`
+
+```json
+{
+  "season": { "id": "...", "name": "فصل ۱" },
+  "entries": [
+    { "rank": 1, "userId": "...", "username": "ali_hokm", "displayName": "علی", "avatarUrl": null, "eloScore": 1820, "tier": "MASTER", "gamesPlayed": 50, "gamesWon": 38 }
+  ]
+}
+```
+
+## چطور به بازی RANKED وصل می‌شه؟
+
+بازیکن با `room:create` و `{ mode: 'RANKED' }` یک اتاق رنک می‌سازه (همون فلوی `room:join`/`game:start` معمولی). وقتی بازی با `game:play_card` به `matchOver` برسه، سرور خودکار:
+
+1. `rankService.applyRankedMatchResult(...)` رو صدا می‌زنه.
+2. نتیجه (تغییر ELO هر بازیکن) رو در فیلد `rankChanges` رویداد `game:match_over` قرار می‌ده:
+   ```json
+   {
+     "winningTeam": 0,
+     "setsWon": { "0": 7, "1": 4 },
+     "rankChanges": [
+       { "userId": "...", "seat": 0, "team": 0, "didWin": true, "eloBefore": 1000, "eloAfter": 1016, "eloChange": 16, "tierBefore": "BRONZE", "tierAfter": "BRONZE", "gamesPlayed": 1, "gamesWon": 1 }
+     ]
+   }
+   ```
+   اگه بازی `CASUAL`/`AI` بوده، `rankChanges` همیشه `null` است.
+
+اگه ثبت رتبه به هر دلیلی (مثلاً قطعی دیتابیس) خطا بده، `game:match_over` باز هم emit می‌شه (بدون `rankChanges`) تا بازیکنان از پایان بازی مطلع بشن - خطا فقط لاگ می‌شه و مانع بقیه‌ی فلو نمی‌شه.
+
+## فایل‌های این فاز
+
+```
+src/services/rank.service.js          # فرمول ELO، لیگ، فصل، اعمال نتیجه، لیدربرد
+src/controllers/rank.controller.js    # هندلرهای HTTP
+src/routes/rank.routes.js             # route های /api/rank/*
+scripts/rotateSeason.js               # CLI برای چرخش فصل
+src/__tests__/rank.service.test.js            # تست‌های واحد فرمول ELO/لیگ/فصل/لیدربرد
+src/__tests__/socketHandler.rankedMatch.test.js  # تست integration هوک رنک در پایان بازی
+```
+
+تغییرات کوچک در فایل‌های فاز‌های قبلی:
+- `src/sockets/socketHandler.js` — هوک فراخوانی `rank.service` در انتهای `matchOver`، به‌علاوه حفظ `game.startedAt` در تمام مسیرهایی که `room.game` رو دوباره می‌سازن (برای محاسبه‌ی درست `durationSeconds`).
+- `src/services/room.service.js` — `startGame` حالا `room.game.startedAt` رو ثبت می‌کنه.
+- `src/routes/index.js` — `router.use('/rank', rankRoutes)` اضافه شد.
+
+## چیزی که هنوز نیست (فازهای بعدی)
+
+- صفحه‌ی آمار بازیکن در اپ اندروید (UI مصرف‌کننده‌ی این API ها) - طبق تصمیم فعلی به بعد موکول شده.
+- اعتبارسنجی مقدار `mode` روی `room:create` (الان هر رشته‌ای پذیرفته می‌شه؛ در عمل فقط `'RANKED'` اثر داره ولی بهتره سمت سرور به enum واقعی محدود بشه - جزو سخت‌سازی امنیتی جامع‌تر فاز ۱۵ است).
+- امتیاز ELO فردی به‌جای میانگین تیمی (در حال حاضر هر دو بازیکن یک تیم دقیقاً یک مقدار eloChange می‌گیرن).

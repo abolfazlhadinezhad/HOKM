@@ -7,6 +7,7 @@ const { saveRoom, getRoom, deleteRoom } = require('../services/gameState.reposit
 const { HokmMatchEngine, PHASES, PLAYERS_COUNT } = require('../game/hokm');
 const roomManager = require('./roomManager');
 const { scheduleBotTurnsIfNeeded } = require('./botRunner');
+const rankService = require('../services/rank.service');
 
 const RECONNECT_TIMEOUT_MS = 60 * 1000; // 60 seconds to reconnect before seat is freed
 
@@ -393,7 +394,9 @@ function handleSocket(socket, io) {
       }
 
       engine.chooseHokm(seat, suit);
+      const previousStartedAt = room.game.startedAt;
       room.game = engine.toJSON();
+      room.game.startedAt = previousStartedAt; // حفظ زمان شروع match برای محاسبه‌ی duration
       await saveRoom(room);
 
       // Broadcast hokm chosen
@@ -453,8 +456,10 @@ function handleSocket(socket, io) {
       // Play the card
       const result = engine.playCard(seat, card);
 
-      // Save updated state
+      // Save updated state (startedAt حفظ می‌شه - برای محاسبه‌ی duration بازی رنک لازمه)
+      const previousStartedAt = room.game.startedAt;
       room.game = engine.toJSON();
+      room.game.startedAt = previousStartedAt;
       await saveRoom(room);
 
       const sockets = roomManager.getRoomSockets(roomId);
@@ -500,12 +505,39 @@ function handleSocket(socket, io) {
 
       if (result.matchOver) {
         // کل بازی (match) تموم شد - دیگه دور جدیدی شروع نمی‌شه.
+        room.status = 'FINISHED';
+        await saveRoom(room);
+
+        // اگه بازی RANKED بوده، امتیاز ELO/لیگ بازیکنان انسانی رو به‌روزرسانی
+        // کن و نتیجه رو در دیتابیس ثبت کن. این باید قبل از emit باشه تا اگه
+        // کلاینت بلافاصله بعد از match_over درخواست رتبه‌ی جدید رو بزنه، آماده باشه.
+        let rankResults = null;
+        if (room.mode === 'RANKED') {
+          try {
+            const durationSeconds = room.game?.startedAt
+              ? Math.round((Date.now() - new Date(room.game.startedAt).getTime()) / 1000)
+              : undefined;
+
+            const applied = await rankService.applyRankedMatchResult({
+              roomId,
+              seats: room.seats,
+              winningTeam: result.matchWinningTeam,
+              setsWon: result.setsWon,
+              durationSeconds,
+            });
+            rankResults = applied.playerResults;
+          } catch (err) {
+            // خطای ثبت رتبه نباید مانع اطلاع بازیکنان از پایان بازی بشه -
+            // فقط لاگ می‌کنیم و game:match_over رو بدون rankChanges می‌فرستیم.
+            console.error(`[Rank] خطا در ثبت نتیجه‌ی رنک برای room ${roomId}:`, err);
+          }
+        }
+
         emitToRoom('game:match_over', {
           winningTeam: result.matchWinningTeam,
           setsWon: result.setsWon,
+          rankChanges: rankResults, // null اگه بازی RANKED نبوده یا ثبت رتبه خطا داد
         });
-        room.status = 'FINISHED';
-        await saveRoom(room);
         return;
       }
 
@@ -524,9 +556,11 @@ function handleSocket(socket, io) {
           return;
         }
 
+        const previousStartedAt = freshRoom.game.startedAt;
         const { hakemSeat, revealSequence } = freshEngine.startNextRound();
         freshRoom.game = freshEngine.toJSON();
         freshRoom.game.lastRevealSequence = revealSequence;
+        freshRoom.game.startedAt = previousStartedAt; // زمان شروع کل match حفظ می‌شه (نه شروع دور)
         await saveRoom(freshRoom);
 
         emitToRoom('game:started', { hakemSeat, revealSequence, roundNumber: freshEngine.roundNumber });
