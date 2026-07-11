@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -56,11 +57,12 @@ import com.hokm.platform.ui.theme.Green500
 
 @Composable
 fun MenuScreen(
-    onNavigateToRoom: (String) -> Unit,
+    onNavigateToRoom: (String, String) -> Unit,
     onLogout: () -> Unit,
     viewModel: MenuViewModel = viewModel(),
 ) {
     var inviteCode by remember { mutableStateOf("") }
+    var showBotDifficultyDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.loadUser()
@@ -114,7 +116,7 @@ fun MenuScreen(
             CreateRoomCard(
                 enabled = !viewModel.isLoading,
                 onClick = {
-                    viewModel.createRoom(mode = "CASUAL") { roomId -> onNavigateToRoom(roomId) }
+                    viewModel.createRoom(mode = "CASUAL") { roomId -> onNavigateToRoom(roomId, "CASUAL") }
                 },
             )
 
@@ -122,9 +124,7 @@ fun MenuScreen(
 
             PlayWithBotsCard(
                 enabled = !viewModel.isLoading,
-                onClick = {
-                    viewModel.createRoom(mode = "AI") { roomId -> onNavigateToRoom(roomId) }
-                },
+                onClick = { showBotDifficultyDialog = true },
             )
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -138,7 +138,7 @@ fun MenuScreen(
                 onInviteCodeChange = { inviteCode = it.uppercase() },
                 enabled = !viewModel.isLoading,
                 onJoin = {
-                    viewModel.joinRoom(inviteCode) { roomId -> onNavigateToRoom(roomId) }
+                    viewModel.joinRoom(inviteCode) { roomId -> onNavigateToRoom(roomId, "CASUAL") }
                 },
             )
 
@@ -163,6 +163,96 @@ fun MenuScreen(
             }
 
             Spacer(modifier = Modifier.height(24.dp))
+        }
+
+        if (showBotDifficultyDialog) {
+            BotDifficultyDialog(
+                onDismiss = { showBotDifficultyDialog = false },
+                onSelect = { difficulty ->
+                    showBotDifficultyDialog = false
+                    viewModel.createRoom(mode = "AI", botDifficulty = difficulty) { roomId ->
+                        onNavigateToRoom(roomId, "AI")
+                    }
+                },
+            )
+        }
+    }
+}
+
+/** انتخاب سطح سختی ربات‌ها قبل از شروع «بازی سریع با ربات». */
+@Composable
+private fun BotDifficultyDialog(onDismiss: () -> Unit, onSelect: (String) -> Unit) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(Dark800)
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = "سطح ربات‌ها رو انتخاب کن",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onBackground,
+                fontWeight = FontWeight.Bold,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "بازی بلافاصله در برابر ۳ ربات شروع می‌شه",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(18.dp))
+
+            val options = listOf(
+                Triple("EASY", "ضعیف", "برای گرم کردن یا یادگیری بازی"),
+                Triple("MEDIUM", "متوسط", "چالش متعادل - پیشنهاد ما"),
+                Triple("HARD", "قوی", "ربات‌های حرفه‌ای و بی‌رحم"),
+            )
+
+            options.forEach { (value, label, description) ->
+                Card(
+                    onClick = { onSelect(value) },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.05f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 14.dp, horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.SmartToy,
+                            contentDescription = null,
+                            tint = Color(0xFFA78BFA),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            TextButton(onClick = onDismiss) {
+                Text(text = "انصراف", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
@@ -400,7 +490,7 @@ private fun JoinRoomCard(
             ) {
                 Box(modifier = Modifier.padding(14.dp)) {
                     Icon(
-                        imageVector = Icons.Filled.Login,
+                        imageVector = Icons.AutoMirrored.Filled.Login,
                         contentDescription = "پیوستن",
                         tint = if (inviteCode.length >= 4) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                     )

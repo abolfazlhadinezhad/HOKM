@@ -3,6 +3,7 @@ package com.hokm.platform.data.socket
 import android.util.Log
 import com.hokm.platform.BuildConfig
 import com.hokm.platform.domain.GameState
+import com.hokm.platform.domain.MatchResult
 import com.hokm.platform.domain.RoomStateUpdate
 import com.hokm.platform.domain.SeatInfo
 import com.hokm.platform.domain.toGameState
@@ -23,6 +24,29 @@ import org.json.JSONObject
 import java.net.URI
 
 data class TrickResultEvent(val winningSeat: Int)
+
+/**
+ * کلیدهای یک JSONObject رو به‌صورت List<String> صریح برمی‌گردونه.
+ * JSONObject.keys() نوع Iterator<String> برمی‌گردونه ولی به‌خاطر signature قدیمی
+ * java.util.Iterator (raw type)، کامپایلر Kotlin گاهی نمی‌تونه نوع عنصرها رو موقع
+ * زنجیره‌کردن asSequence().mapNotNull { it.toIntOrNull() } درست inference کنه و
+ * خطای "Cannot infer type for this parameter" / "Unresolved reference 'toIntOrNull'"
+ * می‌ده. با یک تابع کمکی که خروجیش صریحاً List<String> است، این ابهام از بین می‌ره.
+ */
+private fun jsonObjectKeys(json: JSONObject): List<String> {
+    val result = mutableListOf<String>()
+    val iterator = json.keys()
+    while (iterator.hasNext()) {
+        result.add(iterator.next() as String)
+    }
+    return result
+}
+
+/** خروجی رویداد game:round_over - یک دور (ست) تموم شد. tricksWon مال همون دوریه که الان تموم شد. */
+data class RoundOverEvent(
+    val winningTeam: Int,
+    val tricksWon: List<Int> = emptyList(),
+)
 
 class SocketManager(private val tokenManager: TokenManager) {
     private var socket: Socket? = null
@@ -48,6 +72,15 @@ class SocketManager(private val tokenManager: TokenManager) {
     // so the UI can play a "collect the trick" animation toward the winner's seat first
     private val _trickResult = MutableSharedFlow<TrickResultEvent>()
     val trickResult: SharedFlow<TrickResultEvent> = _trickResult.asSharedFlow()
+
+    // Round over (one team reached 7 tricks in the current round) - fired once per round,
+    // separate from matchOver (which fires only when a team reaches 7 SETS and the whole match ends).
+    private val _roundOver = MutableSharedFlow<RoundOverEvent>()
+    val roundOver: SharedFlow<RoundOverEvent> = _roundOver.asSharedFlow()
+
+    // Match over (a team reached 7 sets - the whole game is finished)
+    private val _matchOver = MutableSharedFlow<MatchResult>()
+    val matchOver: SharedFlow<MatchResult> = _matchOver.asSharedFlow()
 
     // Error events
     private val _errors = MutableSharedFlow<String>()
@@ -206,7 +239,26 @@ class SocketManager(private val tokenManager: TokenManager) {
         s.on(SocketEvents.GAME_CARD_PLAYED) { args ->
             val data = args.firstOrNull() as? JSONObject
             val seat = data?.optInt("seat") ?: -1
+            val cardObj = data?.optJSONObject("card")
             Log.d(TAG, "Card played by seat $seat")
+
+            // نکته‌ی مهم: وقتی کارت چهارمِ یک دست بازی می‌شه (trickComplete=true)، سرور
+            // قبل از فرستادن game:state بعدی، عمداً ~۱ ثانیه صبر می‌کنه (تا game:trick_result
+            // هم برسه) - ولی توی همون فاصله، currentTrick سمت موتور بازی از قبل خالی شده
+            // (دست جدید شروع شده)، پس اون game:state بعدی دیگه اصلاً کارت چهارم رو نداره.
+            // قبلاً این رویداد فقط لاگ می‌شد و هیچ تاثیری روی UI نداشت، در نتیجه کارت
+            // آخر هر دست (مخصوصاً وقتی ربات‌ها سریع بازی می‌کردن) اصلاً روی میز دیده نمی‌شد.
+            // راه‌حل: همینجا خوش‌بینانه (optimistic) کارت رو به currentTrick محلی اضافه می‌کنیم؛
+            // بعداً وقتی game:state واقعی برسه جایگزینش می‌شه (idempotent چون بر اساس seat چک می‌شه).
+            if (seat >= 0 && cardObj != null) {
+                val current = _gameState.value
+                if (current != null && current.currentTrick.none { it.seat == seat }) {
+                    val card = com.hokm.platform.domain.Card.fromMap(jsonToMap(cardObj))
+                    _gameState.value = current.copy(
+                        currentTrick = current.currentTrick + com.hokm.platform.domain.TrickCard(seat = seat, card = card),
+                    )
+                }
+            }
         }
 
         s.on(SocketEvents.GAME_TRICK_RESULT) { args ->
@@ -220,6 +272,24 @@ class SocketManager(private val tokenManager: TokenManager) {
             val data = args.firstOrNull() as? JSONObject
             val winningTeam = data?.optInt("winningTeam") ?: -1
             Log.d(TAG, "Round over: team $winningTeam wins")
+            val tricksWonRaw = data?.optJSONObject("tricksWon")
+            val tricksWon = if (tricksWonRaw != null) {
+                val maxIndex = jsonObjectKeys(tricksWonRaw).mapNotNull { it.toIntOrNull() }.maxOrNull() ?: -1
+                (0..maxIndex).map { team -> tricksWonRaw.optInt(team.toString(), 0) }
+            } else emptyList()
+            coroutineScopeEmit(_roundOver, RoundOverEvent(winningTeam = winningTeam, tricksWon = tricksWon))
+        }
+
+        s.on(SocketEvents.GAME_MATCH_OVER) { args ->
+            val data = args.firstOrNull() as? JSONObject
+            val winningTeam = data?.optInt("winningTeam") ?: -1
+            Log.d(TAG, "Match over: team $winningTeam wins the whole game")
+            val setsWonRaw = data?.optJSONObject("setsWon")
+            val setsWon = if (setsWonRaw != null) {
+                val maxIndex = jsonObjectKeys(setsWonRaw).mapNotNull { it.toIntOrNull() }.maxOrNull() ?: -1
+                (0..maxIndex).map { team -> setsWonRaw.optInt(team.toString(), 0) }
+            } else emptyList()
+            coroutineScopeEmit(_matchOver, MatchResult(winningTeam = winningTeam, setsWon = setsWon))
         }
 
         // سرور وقتی همه‌ی seat های یک روم به ربات تبدیل بشن (مثلاً همه‌ی

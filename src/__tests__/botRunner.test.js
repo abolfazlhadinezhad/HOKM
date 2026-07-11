@@ -8,8 +8,16 @@ jest.mock('../services/gameState.repository', () => ({
 }));
 
 const { getRoom, saveRoom } = require('../services/gameState.repository');
-const { HokmRoundEngine, PHASES } = require('../game/hokm');
+const { HokmRoundEngine, HokmMatchEngine, PHASES } = require('../game/hokm');
 const { scheduleBotTurnsIfNeeded, isBotSeat, getBotDifficulty } = require('../sockets/botRunner');
+
+// botRunner.js از فاز ۹ به بعد به‌جای HokmRoundEngine خام، از HokmMatchEngine
+// استفاده می‌کنه (که یک HokmRoundEngine رو داخل خودش نگه می‌داره تا چند دور
+// پشت‌سرهم و شمارش ست‌ها هم مدیریت بشه). این کمک‌کننده یک HokmMatchEngine
+// می‌سازه و به فاز HAKEM_SELECTION/HOKM_SELECTION/PLAYING دلخواه می‌رسونه.
+function makeMatchEngine(rng) {
+  return new HokmMatchEngine({ rng });
+}
 
 // rng ثابت که به ترتیب یک لیست از پیش‌تعیین‌شده مقادیر رو برمی‌گردونه؛
 // برای اینکه dealForHakem/dealFullHands رفتار قابل‌پیش‌بینی داشته باشن.
@@ -93,7 +101,7 @@ describe('botRunner', () => {
 
   describe('scheduleBotTurnsIfNeeded — فاز HOKM_SELECTION', () => {
     test('اگه حاکم ربات باشه، خودکار حکم انتخاب می‌کنه و broadcast می‌زنه', async () => {
-      const engine = new HokmRoundEngine({ rng: sequenceRng([0.1, 0.2, 0.3, 0.4]) });
+      const engine = makeMatchEngine(sequenceRng([0.1, 0.2, 0.3, 0.4]));
       const { hakemSeat, revealSequence } = engine.dealForHakem();
 
       const room = {
@@ -120,13 +128,13 @@ describe('botRunner', () => {
 
       // engine باید واقعاً وارد فاز PLAYING شده باشه (چون بعد از انتخاب حکم، دست کامل پخش می‌شه)
       const savedRoom = saveRoom.mock.calls[0][0];
-      const savedEngine = HokmRoundEngine.fromJSON(savedRoom.game);
-      expect(savedEngine.phase).toBe(PHASES.PLAYING);
-      expect(savedEngine.hokmSuit).toBeTruthy();
+      const savedEngine = HokmMatchEngine.fromJSON(savedRoom.game);
+      expect(savedEngine.roundEngine.phase).toBe(PHASES.PLAYING);
+      expect(savedEngine.roundEngine.hokmSuit).toBeTruthy();
     });
 
     test('اگه حاکم انسان باشه، کاری انجام نمی‌ده', async () => {
-      const engine = new HokmRoundEngine({ rng: sequenceRng([0.1, 0.2, 0.3, 0.4]) });
+      const engine = makeMatchEngine(sequenceRng([0.1, 0.2, 0.3, 0.4]));
       const { hakemSeat, revealSequence } = engine.dealForHakem();
 
       // seat های ربات فقط seat هایی که hakem نیستن
@@ -151,11 +159,11 @@ describe('botRunner', () => {
 
   describe('scheduleBotTurnsIfNeeded — فاز PLAYING', () => {
     function setupPlayingRoom(allBots = false) {
-      const engine = new HokmRoundEngine({ rng: sequenceRng([0.05, 0.15, 0.25, 0.35, 0.45]) });
+      const engine = makeMatchEngine(sequenceRng([0.05, 0.15, 0.25, 0.35, 0.45]));
       const { hakemSeat } = engine.dealForHakem();
       engine.chooseHokm(hakemSeat, 'SPADES');
 
-      const botSeats = allBots ? [0, 1, 2, 3] : [engine.turnSeat];
+      const botSeats = allBots ? [0, 1, 2, 3] : [engine.roundEngine.turnSeat];
       const room = {
         id: 'room-3',
         status: 'IN_PROGRESS',
@@ -183,12 +191,12 @@ describe('botRunner', () => {
     });
 
     test('اگه نوبت جاری مال انسان باشه، کاری انجام نمی‌ده', async () => {
-      const engine = new HokmRoundEngine({ rng: sequenceRng([0.05, 0.15, 0.25, 0.35, 0.45]) });
+      const engine = makeMatchEngine(sequenceRng([0.05, 0.15, 0.25, 0.35, 0.45]));
       const { hakemSeat } = engine.dealForHakem();
       engine.chooseHokm(hakemSeat, 'SPADES');
 
       // seat فعلی رو عمداً انسان می‌ذاریم (بقیه رباتن)
-      const humanSeat = engine.turnSeat;
+      const humanSeat = engine.roundEngine.turnSeat;
       const botSeats = [0, 1, 2, 3].filter((s) => s !== humanSeat);
 
       const room = {
@@ -227,9 +235,9 @@ describe('botRunner', () => {
       expect(cardPlayedCalls.length).toBeGreaterThanOrEqual(1);
 
       // engine ذخیره‌شده باید حداقل یک کارت بیشتر از حالت اولیه بازی کرده باشه
-      const savedEngine = HokmRoundEngine.fromJSON(stored.game);
-      const totalPlayed = savedEngine.trickHistory.reduce((sum, t) => sum + t.plays.length, 0)
-        + savedEngine.currentTrick.length;
+      const savedEngine = HokmMatchEngine.fromJSON(stored.game);
+      const totalPlayed = savedEngine.roundEngine.trickHistory.reduce((sum, t) => sum + t.plays.length, 0)
+        + savedEngine.roundEngine.currentTrick.length;
       expect(totalPlayed).toBeGreaterThan(0);
     });
 
@@ -266,7 +274,7 @@ describe('botRunner', () => {
     });
 
     test('room بدون lastRevealSequence هم کرش نمی‌کنه (فال‌بک تصادفی برای انتخاب حکم)', async () => {
-      const engine = new HokmRoundEngine({ rng: sequenceRng([0.1, 0.2, 0.3, 0.4]) });
+      const engine = makeMatchEngine(sequenceRng([0.1, 0.2, 0.3, 0.4]));
       engine.dealForHakem();
       const room = {
         id: 'room-5',
@@ -288,6 +296,54 @@ describe('botRunner', () => {
 
       // حتی بدون revealSequence، حاکمِ ربات باید بتونه یک خال معتبر انتخاب کنه
       expect(saveRoom).toHaveBeenCalled();
+    });
+
+    test('وقتی هر ۴ صندلی ربات باشن، یک چرخه‌ی scheduleBotTurnsIfNeeded کل بازی رو تا match_over پیش می‌بره', async () => {
+      // این تست مستقیماً سناریوی «نفر آخر کارتشو بزنه دیده نمی‌شه» رو برای حالتی
+      // که آخرین بازیکن هم ربات باشه پوشش می‌ده، و مطمئن می‌شه MAX_ITERATIONS بالا
+      // برده‌شده (۷۰۰) برای رسوندن یک match کامل (چند دور، تا ۷ ست) کافیه.
+      const engine = makeMatchEngine(sequenceRng([0.05, 0.15, 0.25, 0.35, 0.45]));
+      engine.dealForHakem();
+      const room = {
+        id: 'room-full-bots',
+        status: 'IN_PROGRESS',
+        seats: makeBotSeats([0, 1, 2, 3]), // هر ۴ صندلی ربات
+        game: engine.toJSON(),
+      };
+      let stored = room;
+      getRoom.mockImplementation(async () => stored);
+      saveRoom.mockImplementation(async (r) => {
+        stored = r;
+        return r;
+      });
+
+      const broadcastFns = makeBroadcastFns();
+
+      await runAndAdvance(() => scheduleBotTurnsIfNeeded(fakeIo, room.id, broadcastFns));
+
+      // یک چرخه‌ی scheduleBotTurnsIfNeeded باید تنهایی (چون همه ربات‌ان و کسی
+      // منتظر انسان نمی‌مونه) کل بازی رو تا پایان match پیش ببره.
+      const matchOverCalls = broadcastFns.emitToRoom.mock.calls.filter(
+        ([, event]) => event === 'game:match_over',
+      );
+      expect(matchOverCalls.length).toBe(1);
+
+      const [, , matchOverPayload] = matchOverCalls[0];
+      expect(matchOverPayload.winningTeam).toEqual(expect.any(Number));
+      expect(matchOverPayload.setsWon[matchOverPayload.winningTeam]).toBeGreaterThanOrEqual(7);
+      expect(stored.status).toBe('FINISHED');
+
+      // در طول این یک match، حداقل چند round_over هم باید رخ داده باشه (چند دور پشت‌سرهم)
+      const roundOverCalls = broadcastFns.emitToRoom.mock.calls.filter(
+        ([, event]) => event === 'game:round_over',
+      );
+      expect(roundOverCalls.length).toBeGreaterThanOrEqual(7); // حداقل ۷ دور (هر ست یک دور)
+
+      // و چند game:started (شروع دور جدید) هم باید بین دورها emit شده باشه
+      const startedCalls = broadcastFns.emitToRoom.mock.calls.filter(
+        ([, event]) => event === 'game:started',
+      );
+      expect(startedCalls.length).toBeGreaterThanOrEqual(6); // یکی کمتر از تعداد round_over (دور آخر دیگه started جدید نداره)
     });
   });
 });

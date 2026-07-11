@@ -4,11 +4,25 @@
 
 const roomService = require('../services/room.service');
 const { saveRoom, getRoom, deleteRoom } = require('../services/gameState.repository');
-const { HokmRoundEngine, PHASES, PLAYERS_COUNT } = require('../game/hokm');
+const { HokmMatchEngine, PHASES, PLAYERS_COUNT } = require('../game/hokm');
 const roomManager = require('./roomManager');
 const { scheduleBotTurnsIfNeeded } = require('./botRunner');
 
 const RECONNECT_TIMEOUT_MS = 60 * 1000; // 60 seconds to reconnect before seat is freed
+
+// فاصله‌ی زمانی بین رویدادهای پی‌درپی یک اکشن (کارت زده شد -> نتیجه‌ی دست ->
+// state جدید) تا کلاینت فرصت واقعی رندر هر مرحله رو داشته باشه - وگرنه وقتی
+// دست چهارم (آخرین کارت یک trick) زده می‌شه، همه‌ی رویدادها همون تیک اجرا
+// می‌شن و UI عملاً کارت آخر رو هیچ‌وقت نشون نمی‌ده.
+const CARD_PLAYED_TO_TRICK_RESULT_DELAY_MS = 500;
+const TRICK_RESULT_TO_STATE_DELAY_MS = 500;
+// مکث بین پایان یک دور (ست) و شروع خودکار دور بعدی - وقت کافی برای دیدن
+// نتیجه‌ی دور روی صفحه‌ی «پایان دور» قبل از این‌که کارت‌های جدید پخش بشن.
+const NEXT_ROUND_DELAY_MS = 1000;
+
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 // roomId+seat → timeout handle، برای جایگزینی خودکار بازیکن غایب با ربات
 // وقتی یک بازیکن در وسط بازی قطع می‌شه، این تایمر شروع می‌شه؛ اگه قبل از
@@ -107,7 +121,7 @@ function broadcastRoomState(io, roomId) {
 function broadcastGameState(io, roomId) {
   getRoom(roomId).then((room) => {
     if (!room || !room.game) return;
-    const engine = HokmRoundEngine.fromJSON(room.game);
+    const engine = HokmMatchEngine.fromJSON(room.game);
     const sockets = roomManager.getRoomSockets(roomId);
     for (const sid of sockets) {
       const session = roomManager.getSession(sid);
@@ -368,13 +382,13 @@ function handleSocket(socket, io) {
         return emitError(socket, 'No active game in this room', 'NO_GAME');
       }
 
-      const engine = HokmRoundEngine.fromJSON(room.game);
+      const engine = HokmMatchEngine.fromJSON(room.game);
 
-      if (engine.phase !== PHASES.HOKM_SELECTION) {
+      if (engine.roundEngine.phase !== PHASES.HOKM_SELECTION) {
         return emitError(socket, 'Not in hokm selection phase', 'WRONG_PHASE');
       }
 
-      if (seat !== engine.hakemSeat) {
+      if (seat !== engine.roundEngine.hakemSeat) {
         return emitError(socket, 'Only the hakem can choose hokm', 'NOT_HAKEM');
       }
 
@@ -419,18 +433,18 @@ function handleSocket(socket, io) {
         return emitError(socket, 'No active game in this room', 'NO_GAME');
       }
 
-      const engine = HokmRoundEngine.fromJSON(room.game);
+      const engine = HokmMatchEngine.fromJSON(room.game);
 
-      if (engine.phase !== PHASES.PLAYING) {
+      if (engine.roundEngine.phase !== PHASES.PLAYING) {
         return emitError(socket, 'Game is not in playing phase', 'WRONG_PHASE');
       }
 
-      if (seat !== engine.turnSeat) {
+      if (seat !== engine.roundEngine.turnSeat) {
         return emitError(socket, 'It is not your turn', 'NOT_YOUR_TURN');
       }
 
       // Find the card in the player's hand
-      const hand = engine.hands[seat];
+      const hand = engine.roundEngine.hands[seat];
       const card = hand.find((c) => c.id === cardId);
       if (!card) {
         return emitError(socket, 'Card not found in your hand', 'CARD_NOT_IN_HAND');
@@ -443,47 +457,87 @@ function handleSocket(socket, io) {
       room.game = engine.toJSON();
       await saveRoom(room);
 
-      // Broadcast the card play to all
       const sockets = roomManager.getRoomSockets(roomId);
-      for (const sid of sockets) {
-        const sio = io.sockets.sockets.get(sid);
-        if (sio) {
-          sio.emit('game:card_played', { seat, card });
+      const emitToRoom = (event, payload) => {
+        for (const sid of sockets) {
+          const sio = io.sockets.sockets.get(sid);
+          if (sio) sio.emit(event, payload);
         }
-      }
+      };
 
-      // If trick is complete, broadcast trick result
+      // Broadcast the card play to all
+      emitToRoom('game:card_played', { seat, card });
+
+      // اگه دست (trick) کامل شده، قبل از اعلام نتیجه‌اش کمی صبر کن تا کلاینت‌ها
+      // فرصت داشته باشن کارت چهارم (آخرین کارت این دست) رو واقعاً روی صفحه ببینن.
       if (result.trickComplete) {
-        const lastTrick = engine.trickHistory[engine.trickHistory.length - 1];
-        for (const sid of sockets) {
-          const sio = io.sockets.sockets.get(sid);
-          if (sio) {
-            sio.emit('game:trick_result', {
-              winningSeat: result.trickWinnerSeat,
-              winningCard: lastTrick.winningCard,
-              tricksWon: engine.scoreState.tricksWon,
-            });
-          }
-        }
+        await wait(CARD_PLAYED_TO_TRICK_RESULT_DELAY_MS);
+
+        const lastTrick = engine.roundEngine.trickHistory[engine.roundEngine.trickHistory.length - 1];
+        emitToRoom('game:trick_result', {
+          winningSeat: result.trickWinnerSeat,
+          winningCard: lastTrick.winningCard,
+          tricksWon: result.roundOver ? engine.roundHistory[engine.roundHistory.length - 1].tricksWon : engine.roundEngine.scoreState.tricksWon,
+        });
+
+        // یک مکث دیگه قبل از state جدید، تا انیمیشن جمع‌کردن کارت‌های دست
+        // (سمت کلاینت) فرصت اجرا شدن داشته باشه قبل از این‌که میز خالی بشه.
+        await wait(TRICK_RESULT_TO_STATE_DELAY_MS);
       }
 
-      // If round is over, broadcast round result
+      // If round is over, broadcast round result (نتیجه‌ی همون دوری که الان تموم شد)
       if (result.roundOver) {
-        for (const sid of sockets) {
-          const sio = io.sockets.sockets.get(sid);
-          if (sio) {
-            sio.emit('game:round_over', engine.roundResult);
-          }
-        }
+        const finishedRoundResult = engine.roundHistory[engine.roundHistory.length - 1];
+        emitToRoom('game:round_over', {
+          ...finishedRoundResult,
+          setsWon: result.setsWon,
+          matchOver: result.matchOver,
+        });
       }
 
-      // Broadcast updated game state to each player
+      // Broadcast updated game state to each player (میز خالی‌شده / دست بعدی)
       broadcastGameState(io, roomId);
 
-      // نوبت بعدی (اگه دور تموم نشده باشه) ممکنه مال یک ربات باشه
-      if (!result.roundOver) {
-        triggerBots(io, roomId);
+      if (result.matchOver) {
+        // کل بازی (match) تموم شد - دیگه دور جدیدی شروع نمی‌شه.
+        emitToRoom('game:match_over', {
+          winningTeam: result.matchWinningTeam,
+          setsWon: result.setsWon,
+        });
+        room.status = 'FINISHED';
+        await saveRoom(room);
+        return;
       }
+
+      if (result.roundOver) {
+        // دور تموم شده ولی بازی ادامه داره - بعد از یک مکث کوتاه (وقت دیدن
+        // نتیجه‌ی دور)، دور بعدی رو خودکار شروع کن.
+        await wait(NEXT_ROUND_DELAY_MS);
+
+        const freshRoom = await getRoom(roomId);
+        if (!freshRoom || !freshRoom.game) return;
+        const freshEngine = HokmMatchEngine.fromJSON(freshRoom.game);
+
+        // احتیاطی: اگه به هر دلیلی (مثلاً race) دور جدید از قبل شروع شده، دوباره شروع نکن.
+        if (freshEngine.roundEngine.phase !== PHASES.ROUND_OVER) {
+          triggerBots(io, roomId);
+          return;
+        }
+
+        const { hakemSeat, revealSequence } = freshEngine.startNextRound();
+        freshRoom.game = freshEngine.toJSON();
+        freshRoom.game.lastRevealSequence = revealSequence;
+        await saveRoom(freshRoom);
+
+        emitToRoom('game:started', { hakemSeat, revealSequence, roundNumber: freshEngine.roundNumber });
+        broadcastGameState(io, roomId);
+
+        triggerBots(io, roomId);
+        return;
+      }
+
+      // نوبت بعدی (اگه دور تموم نشده باشه) ممکنه مال یک ربات باشه
+      triggerBots(io, roomId);
     } catch (err) {
       emitError(socket, err.message, 'PLAY_CARD_FAILED');
     }
@@ -522,7 +576,7 @@ function handleSocket(socket, io) {
 
       // If game is in progress, send game state too
       if (room.game) {
-        const engine = HokmRoundEngine.fromJSON(room.game);
+        const engine = HokmMatchEngine.fromJSON(room.game);
         socket.emit('game:state', engine.getPlayerView(seat.seat));
       }
 

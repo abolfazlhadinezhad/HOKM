@@ -9,7 +9,7 @@ const {
   getRoomIdByInviteCode,
   deleteRoom,
 } = require('./gameState.repository');
-const { HokmRoundEngine, PLAYERS_COUNT } = require('../game/hokm');
+const { HokmMatchEngine, PLAYERS_COUNT } = require('../game/hokm');
 const { DIFFICULTIES } = require('../game/hokm/bot');
 
 const DEFAULT_BOT_DIFFICULTY = 'MEDIUM';
@@ -249,8 +249,9 @@ function isRoomAllBots(room) {
 }
 
 /**
- * شروع بازی وقتی هر ۴ seat پر شده باشه. یک HokmRoundEngine جدید می‌سازه،
- * فاز تعیین حاکم رو اجرا می‌کنه، و snapshot رو در room ذخیره می‌کنه.
+ * شروع بازی وقتی هر ۴ seat پر شده باشه. یک HokmMatchEngine جدید می‌سازه
+ * (که خودش یک دور/HokmRoundEngine داخلی داره)، فاز تعیین حاکم دور اول رو
+ * اجرا می‌کنه، و snapshot رو در room ذخیره می‌کنه.
  */
 async function startGame({ roomId }) {
   const room = await requireRoom(roomId);
@@ -264,7 +265,7 @@ async function startGame({ roomId }) {
     throw new RoomError(`برای شروع بازی باید هر ${PLAYERS_COUNT} صندلی پر باشه`);
   }
 
-  const engine = new HokmRoundEngine();
+  const engine = new HokmMatchEngine();
   const { hakemSeat, revealSequence } = engine.dealForHakem();
 
   room.status = 'IN_PROGRESS';

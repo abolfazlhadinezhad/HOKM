@@ -4,8 +4,10 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.hokm.platform.HokmApp
+import com.hokm.platform.data.socket.RoundOverEvent
 import com.hokm.platform.data.socket.TrickResultEvent
 import com.hokm.platform.domain.GameState
+import com.hokm.platform.domain.MatchResult
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -24,6 +26,15 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private val _trickResult = MutableSharedFlow<TrickResultEvent>()
     val trickResult: SharedFlow<TrickResultEvent> = _trickResult.asSharedFlow()
 
+    // پایان یک دور (ست) - سرور خودش ~۱ ثانیه بعد دور بعدی رو خودکار شروع می‌کنه؛
+    // این فقط برای نمایش موقت یک overlay «نتیجه‌ی دور» استفاده می‌شه.
+    private val _roundOver = MutableSharedFlow<RoundOverEvent>()
+    val roundOver: SharedFlow<RoundOverEvent> = _roundOver.asSharedFlow()
+
+    // پایان کل بازی (match) - یک تیم به ۷ ست رسیده؛ دیگه دور جدیدی شروع نمی‌شه.
+    private val _matchOver = MutableSharedFlow<MatchResult>()
+    val matchOver: SharedFlow<MatchResult> = _matchOver.asSharedFlow()
+
     private val _errorMessage = MutableSharedFlow<String>()
     val errorMessage: SharedFlow<String> = _errorMessage.asSharedFlow()
 
@@ -36,6 +47,16 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             socketManager.trickResult.collect { event ->
                 _trickResult.emit(event)
+            }
+        }
+        viewModelScope.launch {
+            socketManager.roundOver.collect { event ->
+                _roundOver.emit(event)
+            }
+        }
+        viewModelScope.launch {
+            socketManager.matchOver.collect { event ->
+                _matchOver.emit(event)
             }
         }
         viewModelScope.launch {

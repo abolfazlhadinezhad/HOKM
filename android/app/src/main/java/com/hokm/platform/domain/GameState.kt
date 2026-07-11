@@ -1,5 +1,11 @@
 package com.hokm.platform.domain
 
+// ترتیب نمایش خال‌ها توی دست بازیکن - مثل اپ مرجع (سلطان حکم): دل، پیک، خشت، گشنیز
+// (قرمز-مشکی-قرمز-مشکی که تفکیک بصری گروه‌های کارت رو راحت‌تر می‌کنه). این با
+// ترتیب اعلان enum Suit فرق داره، بنابراین جدا نگه‌داشته شده نه که Suit.ordinal عوض بشه
+// (چون ordinal جاهای دیگه‌ای مثل انتخاب خال حکم هم استفاده می‌شه).
+private val HAND_SUIT_ORDER = listOf(Suit.HEARTS, Suit.SPADES, Suit.DIAMONDS, Suit.CLUBS)
+
 data class GameState(
     val phase: String = "",
     val yourSeat: Int = -1,
@@ -15,6 +21,12 @@ data class GameState(
     val roundResult: RoundResult? = null,
     val isMyTurn: Boolean = false,
     val isHakem: Boolean = false,
+    // اطلاعات سطح «بازی» (match) - جمع ست‌های برده‌شده و شماره‌ی دور جاری.
+    // یک «دور» با ROUND_OVER تموم می‌شه ولی بازی ادامه داره تا یک تیم به
+    // SETS_TO_WIN_MATCH (۷) ست برسه.
+    val setsWon: List<Int> = emptyList(),
+    val roundNumber: Int = 1,
+    val matchPhase: String = "IN_PROGRESS",
 ) {
     /** کارت‌هایی که با توجه به قانون فالوی خال، الان بازی‌شون مجازه. */
     fun playableCardIds(): Set<String> {
@@ -54,6 +66,12 @@ data class SeatView(
     val isBot: Boolean = false,
 )
 
+/** خروجی رویداد game:match_over - وقتی یک تیم به ۷ ست برسه و کل بازی تموم بشه. */
+data class MatchResult(
+    val winningTeam: Int,
+    val setsWon: List<Int> = emptyList(),
+)
+
 /**
  * تبدیل payload خام سرور (خروجی getPlayerView در بک‌اند) به مدل GameState.
  * دست بازیکن‌های دیگه فقط به‌صورت { cardCount } میاد، نه لیست کامل کارت — برای جلوگیری از تقلب.
@@ -69,7 +87,7 @@ fun Map<*, *>.toGameState(
 
     val handList = (hands?.get(yourSeat.toString()) as? List<*>)?.mapNotNull { item ->
         (item as? Map<*, *>)?.let { Card.fromMap(it) }
-    }?.sortedWith(compareBy({ it.suit.ordinal }, { it.power })) ?: emptyList()
+    }?.sortedWith(compareBy({ HAND_SUIT_ORDER.indexOf(it.suit) }, { it.power })) ?: emptyList()
 
     fun cardCountFor(seat: Int): Int {
         val entry = hands?.get(seat.toString())
@@ -134,6 +152,20 @@ fun Map<*, *>.toGameState(
     val turnSeat = (this["turnSeat"] as? Number)?.toInt() ?: -1
     val yourTeam = (this["yourTeam"] as? Number)?.toInt() ?: (if (yourSeat >= 0) yourSeat % 2 else -1)
 
+    // setsWon هم مثل tricksWon سمت سرور به‌صورت آبجکت { "0": n, "1": n } میاد
+    // (نه یک JSON array واقعی)، همون منطق parsing رو اینجا هم تکرار می‌کنیم.
+    val setsWonRaw = this["setsWon"]
+    val setsWon = when (setsWonRaw) {
+        is List<*> -> setsWonRaw.mapNotNull { (it as? Number)?.toInt() }
+        is Map<*, *> -> {
+            val maxTeamIndex = setsWonRaw.keys.mapNotNull { (it as? String)?.toIntOrNull() }.maxOrNull() ?: -1
+            (0..maxTeamIndex).map { team -> (setsWonRaw[team.toString()] as? Number)?.toInt() ?: 0 }
+        }
+        else -> emptyList()
+    }
+    val roundNumber = (this["roundNumber"] as? Number)?.toInt() ?: 1
+    val matchPhase = this["matchPhase"] as? String ?: "IN_PROGRESS"
+
     val seats = (0 until 4).map { i ->
         SeatView(
             seat = i,
@@ -159,5 +191,8 @@ fun Map<*, *>.toGameState(
         roundResult = roundResult,
         isMyTurn = turnSeat == yourSeat && phase == "PLAYING",
         isHakem = yourSeat == hakemSeat,
+        setsWon = setsWon,
+        roundNumber = roundNumber,
+        matchPhase = matchPhase,
     )
 }

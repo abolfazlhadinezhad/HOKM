@@ -5,10 +5,13 @@ import androidx.compose.animation.core.EaseOutBack
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,7 +44,7 @@ fun TrickArea(
 ) {
     Box(
         modifier = modifier
-            .size(220.dp, 220.dp),
+            .size(TRICK_AREA_SIZE, TRICK_AREA_SIZE),
         contentAlignment = Alignment.Center,
     ) {
         cards.forEach { trickCard ->
@@ -56,6 +59,12 @@ fun TrickArea(
     }
 }
 
+// اندازه‌ی کارت‌های وسط میز و ابعاد کلی ناحیه‌ی trick - همه بر حسب dp واقعی (نه px خام)
+// تا محاسبه‌ی فاصله‌ها مستقل از تراکم پیکسل صفحه درست باشه.
+private val TRICK_CARD_WIDTH = 52.dp
+private val TRICK_CARD_HEIGHT = 74.dp
+private val TRICK_AREA_SIZE = 210.dp
+
 /**
  * موقعیت شروع هر کارت بر اساس صندلی نسبی‌ش (خودت/راست/روبه‌رو/چپ) و انیمیشن ورودش به مرکز.
  * وقتی collectingTowardRelativeSeat ست بشه، کارت به‌جای ماندن در مرکز به سمت اون صندلی می‌ره و محو می‌شه
@@ -68,10 +77,13 @@ private fun AnimatedTrickCard(
     collectingTowardRelativeSeat: Int?,
 ) {
     // آفست شروع بر اساس این‌که کارت از کدوم صندلی پرتاب شده (پایین=خودت، ۱=راست، ۲=بالا، ۳=چپ)
-    val startOffset = offsetForRelativeSeat(relativeSeat, distance = 130f)
-    // فاصله‌ی استراحت هر کارت باید به‌قدر کافی از مرکز فاصله داشته باشه که با کارت‌های
-    // بقیه‌ی صندلی‌ها هم‌پوشانی نکنه - وگرنه فقط آخرین کارت زده‌شده کامل معلوم می‌مونه.
-    val restOffset = offsetForRelativeSeat(relativeSeat, distance = 46f)
+    val startOffsetDp = offsetForRelativeSeat(relativeSeat, distance = 100.dp)
+    // فاصله‌ی استراحت هر کارت از مرکز: باید حداقل نصفِ (عرض یا ارتفاع کارت) + یک حاشیه باشه
+    // تا ۴ کارتی که در ۴ جهت مختلف (بالا/پایین/چپ/راست) می‌شینن، کاملاً از هم جدا بمونن و
+    // هیچ‌کدوم روی دیگری نیفته - قبلاً این فاصله فقط ۴۶ پیکسل خام بود (نه dp) که عملاً
+    // باعث می‌شد کارت‌های مقابل هم تقریباً کامل روی هم بیفتن.
+    val restDistance = (TRICK_CARD_HEIGHT / 2) + 20.dp
+    val restOffsetDp = offsetForRelativeSeat(relativeSeat, distance = restDistance)
 
     val progress = remember { Animatable(0f) }
     val collectAnim by animateFloatAsState(
@@ -85,35 +97,40 @@ private fun AnimatedTrickCard(
         progress.animateTo(1f, animationSpec = tween(320, easing = EaseOutBack))
     }
 
+    val startOffset = startOffsetDp.first.value to startOffsetDp.second.value
+    val restOffset = restOffsetDp.first.value to restOffsetDp.second.value
+
     val dropX = startOffset.first + (restOffset.first - startOffset.first) * progress.value
     val dropY = startOffset.second + (restOffset.second - startOffset.second) * progress.value
 
-    val collectTargetOffset = collectingTowardRelativeSeat?.let { offsetForRelativeSeat(it, distance = 160f) }
-    val finalX = if (collectTargetOffset != null) dropX + (collectTargetOffset.first - dropX) * collectAnim else dropX
-    val finalY = if (collectTargetOffset != null) dropY + (collectTargetOffset.second - dropY) * collectAnim else dropY
+    val collectTargetOffsetDp = collectingTowardRelativeSeat?.let { offsetForRelativeSeat(it, distance = 150.dp) }
+    val collectTargetOffset = collectTargetOffsetDp?.let { it.first.value to it.second.value }
+    val finalXDp = if (collectTargetOffset != null) dropX + (collectTargetOffset.first - dropX) * collectAnim else dropX
+    val finalYDp = if (collectTargetOffset != null) dropY + (collectTargetOffset.second - dropY) * collectAnim else dropY
 
     Box(
         modifier = Modifier.graphicsLayer {
-            translationX = finalX
-            translationY = finalY
+            translationX = finalXDp.dp.toPx()
+            translationY = finalYDp.dp.toPx()
             rotationZ = rotationForRelativeSeat(relativeSeat)
             scaleX = 1f - 0.3f * collectAnim
             scaleY = 1f - 0.3f * collectAnim
             alpha = (0.4f + 0.6f * progress.value) * (1f - collectAnim)
         },
     ) {
-        PlayingCardView(card = card, width = 48.dp, height = 68.dp, elevated = true)
+        PlayingCardView(card = card, width = TRICK_CARD_WIDTH, height = TRICK_CARD_HEIGHT, elevated = true)
     }
 }
 
-private fun offsetForRelativeSeat(relativeSeat: Int, distance: Float): Pair<Float, Float> {
+private fun offsetForRelativeSeat(relativeSeat: Int, distance: androidx.compose.ui.unit.Dp): Pair<androidx.compose.ui.unit.Dp, androidx.compose.ui.unit.Dp> {
     // 0=پایین(خودت), 1=راست, 2=بالا, 3=چپ
+    val zero = 0.dp
     return when (relativeSeat) {
-        0 -> 0f to distance
-        1 -> distance to 0f
-        2 -> 0f to -distance
-        3 -> -distance to 0f
-        else -> 0f to 0f
+        0 -> zero to distance
+        1 -> distance to zero
+        2 -> zero to -distance
+        3 -> -distance to zero
+        else -> zero to zero
     }
 }
 
@@ -140,8 +157,11 @@ fun PlayerHandArc(
 ) {
     val cardWidth = 56.dp
     val cardHeight = 80.dp
-    // حداقل بخشی از هر کارت که باید بیرون از کارت بعدی بمونه تا عدد/خالش خونا باشه.
-    val minVisibleSlice = 22.dp
+    // حداقل بخشی از هر کارت که باید بیرون از کارت بعدی بمونه. باید حداقل به‌اندازه‌ی
+    // عرض مارکر گوشه‌ی بالا-چپ (عدد+خال) باشه وگرنه حتی مارکر گوشه‌ای هم زیر کارت
+    // بعدی می‌ره. با مارکر گوشه‌ای فعلی (~30% عرض کارت + پدینگ)، ۲۶dp این فضا رو تضمین می‌کنه.
+    val minVisibleSlice = 26.dp
+    val scrollState = rememberScrollState()
 
     BoxWithConstraints(
         modifier = modifier
@@ -150,8 +170,10 @@ fun PlayerHandArc(
     ) {
         val count = cards.size
         val availableWidth = maxWidth
-        // فاصله‌ی بین کارت‌ها: با فضای موجود جا میشه (کارت‌ها فشرده‌تر) ولی هیچ‌وقت
-        // کمتر از minVisibleSlice نمی‌شه - در نتیجه به‌جای مخفی شدن کارت‌ها، دست از لبه‌ی صفحه رد میشه.
+        // فاصله‌ی بین کارت‌ها: تا وقتی با کم‌کردنش هنوز minVisibleSlice رعایت می‌شه، با فضای
+        // موجود جا میشه (کارت‌ها فشرده‌تر). اگه با ۱۳ کارت حتی minVisibleSlice هم در عرض
+        // صفحه جا نشه (مثلاً گوشی خیلی کوچیک)، دیگه بیشتر از این فشرده نمی‌کنیم - در عوض
+        // دست از عرض صفحه بلندتر می‌شه و با اسکرول افقی قابل‌مشاهده‌ست (پایین‌تر).
         val overlap = if (count > 1) {
             val fitOverlap = (availableWidth - cardWidth) / (count - 1)
             if (fitOverlap < minVisibleSlice) minVisibleSlice else fitOverlap.coerceAtMost(cardWidth * 0.7f)
@@ -159,50 +181,64 @@ fun PlayerHandArc(
             0.dp
         }
         val totalWidth = cardWidth + overlap * (count - 1).coerceAtLeast(0)
+        val overflowsScreen = totalWidth > availableWidth
 
         Box(
             modifier = Modifier
-                .size(width = totalWidth.coerceAtLeast(cardWidth), height = cardHeight + 24.dp),
+                .widthIn(max = availableWidth)
+                .then(
+                    if (overflowsScreen) {
+                        Modifier.horizontalScroll(scrollState)
+                    } else {
+                        Modifier
+                    }
+                ),
+            contentAlignment = Alignment.Center,
         ) {
-            cards.forEachIndexed { index, card ->
-                key(card.id) {
-                    val centerIndex = (count - 1) / 2f
-                    val distFromCenter = index - centerIndex
-                    val maxAngle = (count.coerceAtMost(13) * 2.2f).coerceAtMost(26f)
-                    val angle = if (count > 1) (distFromCenter / centerIndex.coerceAtLeast(0.01f)) * (maxAngle / 2f) else 0f
-                    val arcLift = -(kotlin.math.abs(distFromCenter) * 2f).coerceAtMost(14f)
+            Box(
+                modifier = Modifier
+                    .size(width = totalWidth.coerceAtLeast(cardWidth), height = cardHeight + 24.dp),
+            ) {
+                cards.forEachIndexed { index, card ->
+                    key(card.id) {
+                        val centerIndex = (count - 1) / 2f
+                        val distFromCenter = index - centerIndex
+                        val maxAngle = (count.coerceAtMost(13) * 2.2f).coerceAtMost(26f)
+                        val angle = if (count > 1) (distFromCenter / centerIndex.coerceAtLeast(0.01f)) * (maxAngle / 2f) else 0f
+                        val arcLift = -(kotlin.math.abs(distFromCenter) * 2f).coerceAtMost(14f)
 
-                    val playable = card.id in playableIds && isMyTurn
-                    val xOffset: androidx.compose.ui.unit.Dp = overlap * index
+                        val playable = card.id in playableIds && isMyTurn
+                        val xOffset: androidx.compose.ui.unit.Dp = overlap * index
 
-                    var pressed by remember { mutableStateOf(false) }
-                    val liftPx by animateFloatAsState(
-                        targetValue = if (pressed) -18f else 0f,
-                        animationSpec = tween(120),
-                        label = "cardLift",
-                    )
+                        var pressed by remember { mutableStateOf(false) }
+                        val liftPx by animateFloatAsState(
+                            targetValue = if (pressed) -18f else 0f,
+                            animationSpec = tween(120),
+                            label = "cardLift",
+                        )
 
-                    PlayingCardView(
-                        card = card,
-                        width = cardWidth,
-                        height = cardHeight,
-                        enabled = playable,
-                        dimmed = !playable,
-                        elevated = playable,
-                        rotationDeg = angle,
-                        translateYForArc = arcLift.dp,
-                        modifier = Modifier
-                            .graphicsLayer {
-                                translationX = xOffset.toPx()
-                                translationY = liftPx
-                            },
-                        onClick = if (playable) {
-                            {
-                                pressed = true
-                                onCardClick(card.id)
-                            }
-                        } else null,
-                    )
+                        PlayingCardView(
+                            card = card,
+                            width = cardWidth,
+                            height = cardHeight,
+                            enabled = playable,
+                            dimmed = !playable,
+                            elevated = playable,
+                            rotationDeg = angle,
+                            translateYForArc = arcLift.dp,
+                            modifier = Modifier
+                                .graphicsLayer {
+                                    translationX = xOffset.toPx()
+                                    translationY = liftPx
+                                },
+                            onClick = if (playable) {
+                                {
+                                    pressed = true
+                                    onCardClick(card.id)
+                                }
+                            } else null,
+                        )
+                    }
                 }
             }
         }

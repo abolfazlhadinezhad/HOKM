@@ -38,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -68,15 +69,18 @@ import kotlinx.coroutines.delay
 @Composable
 fun RoomScreen(
     roomId: String,
+    mode: String = "CASUAL",
     onGameStarted: (String) -> Unit,
     onLeaveRoom: () -> Unit,
     viewModel: RoomViewModel = viewModel(),
 ) {
     val roomState by viewModel.roomState.collectAsState()
     val clipboardManager = LocalClipboardManager.current
+    val isAiRoom = mode == "AI"
 
     var didLeaveExplicitly by remember { mutableStateOf(false) }
     var justCopied by remember { mutableStateOf(false) }
+    var didAutoStart by remember { mutableStateOf(false) }
 
     LaunchedEffect(roomId) {
         viewModel.joinRoom(roomId)
@@ -85,6 +89,15 @@ fun RoomScreen(
     LaunchedEffect(roomState) {
         if (roomState?.gameStarted == true) {
             onGameStarted(roomId)
+        } else if (
+            isAiRoom && !didAutoStart &&
+            roomState?.playerCount == 4 && roomState?.yourSeat == 0
+        ) {
+            // بازی سریع با ربات: چون mode='AI' بوده، سرور همون لحظه‌ی ساخت روم هر ۳
+            // صندلی خالی رو با ربات پر کرده - پس بدون نمایش اتاق انتظار/کد دعوت،
+            // بلافاصله (و فقط یک‌بار) خودمون بازی رو شروع می‌کنیم.
+            didAutoStart = true
+            viewModel.startGame()
         }
     }
 
@@ -112,67 +125,122 @@ fun RoomScreen(
             .fillMaxSize()
             .background(Brush.verticalGradient(colors = listOf(Dark900, Dark800))),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 20.dp),
-        ) {
-            RoomTopBar(
-                onLeave = {
+        if (isAiRoom) {
+            // بازی سریع با ربات: نه کد دعوتی معنی داره (کسی قرار نیست باهاش وارد بشه)
+            // نه صندلی‌ای برای مدیریت دستی هست - فقط یک لودینگ کوتاه تا game:started برسه.
+            AiRoomLoadingView(
+                onCancel = {
                     didLeaveExplicitly = true
                     viewModel.leaveRoom()
                     onLeaveRoom()
                 },
             )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            InviteTicket(
-                inviteCode = roomState?.inviteCode,
-                justCopied = justCopied,
-                onCopy = { code ->
-                    clipboardManager.setText(AnnotatedString(code))
-                    justCopied = true
-                },
-            )
-
-            Spacer(modifier = Modifier.height(28.dp))
-
-            Text(
-                text = "بازیکنان (${roomState?.playerCount ?: 0}/۴)",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onBackground,
-                fontWeight = FontWeight.SemiBold,
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            SeatGrid(
-                seats = (0 until 4).map { seat -> roomState?.seats?.getOrNull(seat) to seat },
-                isHost = roomState?.yourSeat == 0,
-                onAddBot = { seat -> viewModel.addBot(seat) },
-            )
-
-            Spacer(modifier = Modifier.weight(1f))
-
-            BottomAction(
-                isLoading = viewModel.isLoading,
-                isHost = roomState?.yourSeat == 0,
-                allPlayersReady = roomState?.playerCount == 4,
-                onStartGame = { viewModel.startGame() },
-            )
-
-            viewModel.errorMessage?.let { error ->
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = error,
-                    color = MaterialTheme.colorScheme.error,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp),
+            ) {
+                RoomTopBar(
+                    onLeave = {
+                        didLeaveExplicitly = true
+                        viewModel.leaveRoom()
+                        onLeaveRoom()
+                    },
                 )
-            }
 
-            Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(8.dp))
+
+                InviteTicket(
+                    inviteCode = roomState?.inviteCode,
+                    justCopied = justCopied,
+                    onCopy = { code ->
+                        clipboardManager.setText(AnnotatedString(code))
+                        justCopied = true
+                    },
+                )
+
+                Spacer(modifier = Modifier.height(28.dp))
+
+                Text(
+                    text = "بازیکنان (${roomState?.playerCount ?: 0}/۴)",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    fontWeight = FontWeight.SemiBold,
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                SeatGrid(
+                    seats = (0 until 4).map { seat -> roomState?.seats?.getOrNull(seat) to seat },
+                    isHost = roomState?.yourSeat == 0,
+                    onAddBot = { seat -> viewModel.addBot(seat) },
+                )
+
+                Spacer(modifier = Modifier.weight(1f))
+
+                BottomAction(
+                    isLoading = viewModel.isLoading,
+                    isHost = roomState?.yourSeat == 0,
+                    allPlayersReady = roomState?.playerCount == 4,
+                    onStartGame = { viewModel.startGame() },
+                )
+
+                viewModel.errorMessage?.let { error ->
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = error,
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
+            }
+        }
+    }
+}
+
+/** حالت انتظار کوتاه «بازی سریع با ربات» - بدون کد دعوت و بدون مدیریت صندلی. */
+@Composable
+private fun AiRoomLoadingView(onCancel: () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            repeat(3) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(Brush.linearGradient(colors = listOf(Color(0xFF7C3AED), Color(0xFF5B21B6)))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(imageVector = Icons.Filled.SmartToy, contentDescription = null, tint = Color.White)
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(24.dp))
+        CircularProgressIndicator(color = Blue500)
+        Spacer(modifier = Modifier.height(16.dp))
+        Text(
+            text = "در حال آماده‌سازی میز...",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onBackground,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "چند لحظه دیگه بازی با ربات‌ها شروع می‌شه",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(modifier = Modifier.height(28.dp))
+        TextButton(onClick = onCancel) {
+            Text(text = "انصراف", color = MaterialTheme.colorScheme.error)
         }
     }
 }

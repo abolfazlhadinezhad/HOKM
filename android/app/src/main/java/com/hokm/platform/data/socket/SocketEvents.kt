@@ -19,6 +19,7 @@ object SocketEvents {
     const val GAME_CARD_PLAYED = "game:card_played"
     const val GAME_TRICK_RESULT = "game:trick_result"
     const val GAME_ROUND_OVER = "game:round_over"
+    const val GAME_MATCH_OVER = "game:match_over"
     const val ROOM_CLOSED = "room:closed"
     const val ERROR = "error"
 

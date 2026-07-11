@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,6 +53,12 @@ fun GameScreen(
     val gameState by viewModel.gameState.collectAsState()
     var collectingToward by remember { mutableStateOf<Int?>(null) }
     var transientError by remember { mutableStateOf<String?>(null) }
+    // نتیجه‌ی آخرین دوری که تموم شده - فقط چند ثانیه نمایش داده می‌شه، چون سرور
+    // خودش خودکار دور بعدی رو شروع می‌کنه (بر خلاف roundResult قدیمی که تا
+    // رسیدن game:state بعدی که هیچ‌وقت نمی‌رسید، برای همیشه رو صفحه می‌موند).
+    var lastRoundOver by remember { mutableStateOf<com.hokm.platform.data.socket.RoundOverEvent?>(null) }
+    // نتیجه‌ی پایان کل بازی (match) - یک تیم به ۷ ست رسیده. این دائمیه (تا وقتی کاربر خارج بشه).
+    var matchResult by remember { mutableStateOf<com.hokm.platform.domain.MatchResult?>(null) }
 
     LaunchedEffect(roomId) {
         viewModel.connectToGame(roomId)
@@ -68,6 +75,23 @@ fun GameScreen(
             collectingToward = event.winningSeat
             kotlinx.coroutines.delay(420)
             collectingToward = null
+        }
+    }
+
+    // پایان یک دور (ست): ~۱ ثانیه یک overlay نتیجه نشون بده - سرور خودش بعد از
+    // همون مکث، دور بعدی رو خودکار شروع می‌کنه (مگر این‌که بازی کلاً تموم شده باشه).
+    LaunchedEffect(Unit) {
+        viewModel.roundOver.collect { event ->
+            lastRoundOver = event
+            kotlinx.coroutines.delay(1400)
+            lastRoundOver = null
+        }
+    }
+
+    // پایان کل بازی (match): یک تیم به ۷ ست رسیده - این overlay تا خروج کاربر می‌مونه.
+    LaunchedEffect(Unit) {
+        viewModel.matchOver.collect { event ->
+            matchResult = event
         }
     }
 
@@ -93,6 +117,8 @@ fun GameScreen(
                 phase = state?.phase,
                 hokmSuit = state?.hokmSuit,
                 scoreState = state?.scoreState,
+                setsWon = state?.setsWon ?: emptyList(),
+                roundNumber = state?.roundNumber ?: 1,
                 isMyTurn = state?.isMyTurn == true,
                 onLeave = {
                     viewModel.leaveGame()
@@ -224,9 +250,24 @@ fun GameScreen(
             }
         }
 
-        // پوشش پایان دور - سرور خودش با game:state بعدی این رو کنار می‌ذاره (شروع دور جدید)
-        state?.roundResult?.let { result ->
-            RoundOverOverlay(result = result, yourTeam = state.yourTeam)
+        // پوشش موقت پایان یک دور - چند ثانیه نمایش داده می‌شه و خودش محو می‌شه؛
+        // سرور خودکار دور بعدی رو شروع می‌کنه (مگر این‌که matchResult ست شده باشه).
+        lastRoundOver?.let { event ->
+            if (matchResult == null) {
+                RoundOverOverlay(result = event, yourTeam = state?.yourTeam ?: -1)
+            }
+        }
+
+        // پوشش پایان کل بازی - یک تیم به ۷ ست رسیده، بازی تمومه.
+        matchResult?.let { result ->
+            MatchOverOverlay(
+                result = result,
+                yourTeam = state?.yourTeam ?: -1,
+                onLeave = {
+                    viewModel.leaveGame()
+                    onLeaveGame()
+                },
+            )
         }
     }
 }
@@ -236,6 +277,8 @@ private fun GameHeaderBar(
     phase: String?,
     hokmSuit: String?,
     scoreState: com.hokm.platform.domain.ScoreState?,
+    setsWon: List<Int>,
+    roundNumber: Int,
     isMyTurn: Boolean,
     onLeave: () -> Unit,
 ) {
@@ -261,17 +304,26 @@ private fun GameHeaderBar(
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.primary,
             )
+            // امتیاز ست‌های کل بازی (چند دور برده شده) - این جمع‌کل بازیه، نه فقط دست‌های دور جاری.
+            val ourSets = setsWon.getOrElse(0) { 0 }
+            val opponentSets = setsWon.getOrElse(1) { 0 }
+            Text(
+                text = "ست‌ها: $ourSets - $opponentSets  •  دور $roundNumber",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.tertiary,
+            )
             scoreState?.let { score ->
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Text(
-                        text = "تیم ما: ${score.tricksWon.getOrElse(0) { 0 }}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onBackground,
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TrickCountBadge(
+                        label = "تیم ما",
+                        count = score.tricksWon.getOrElse(0) { 0 },
+                        color = com.hokm.platform.ui.theme.Green500,
                     )
-                    Text(
-                        text = "تیم حریف: ${score.tricksWon.getOrElse(1) { 0 }}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onBackground,
+                    TrickCountBadge(
+                        label = "تیم حریف",
+                        count = score.tricksWon.getOrElse(1) { 0 },
+                        color = MaterialTheme.colorScheme.error,
                     )
                 }
             }
@@ -283,6 +335,32 @@ private fun GameHeaderBar(
         } else {
             Spacer(modifier = Modifier.size(40.dp))
         }
+    }
+}
+
+/** یک نشان کوچک و پررنگ برای تعداد دست‌های برده‌شده‌ی هر تیم توی دور جاری - قبلاً این عدد فقط
+ * یک متن ساده و کم‌رنگ بود و به‌سختی توی هیجان بازی دیده می‌شد. */
+@Composable
+private fun TrickCountBadge(label: String, count: Int, color: Color) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(color.copy(alpha = 0.18f))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = color,
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = "$count",
+            style = MaterialTheme.typography.titleMedium,
+            color = color,
+            fontWeight = FontWeight.ExtraBold,
+        )
     }
 }
 
@@ -328,7 +406,7 @@ private fun HokmSelectionRow(onChooseHokm: (String) -> Unit) {
 
 @Composable
 private fun RoundOverOverlay(
-    result: com.hokm.platform.domain.RoundResult,
+    result: com.hokm.platform.data.socket.RoundOverEvent,
     yourTeam: Int,
 ) {
     val youWon = result.winningTeam == yourTeam
@@ -357,6 +435,53 @@ private fun RoundOverOverlay(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "دور بعدی به‌زودی شروع می‌شود...",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MatchOverOverlay(
+    result: com.hokm.platform.domain.MatchResult,
+    yourTeam: Int,
+    onLeave: () -> Unit,
+) {
+    val youWon = result.winningTeam == yourTeam
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.75f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .clip(RoundedCornerShape(20.dp))
+                .background(MaterialTheme.colorScheme.surface)
+                .padding(28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = if (youWon) "🏆 بازی رو بردید!" else "بازی رو باختید",
+                style = MaterialTheme.typography.headlineLarge,
+                color = if (youWon) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = "ست‌های برده: ${result.setsWon.getOrElse(0) { 0 }} - ${result.setsWon.getOrElse(1) { 0 }}",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(24.dp))
+            androidx.compose.material3.Button(onClick = onLeave) {
+                Text(text = "بازگشت به منو")
+            }
         }
     }
 }

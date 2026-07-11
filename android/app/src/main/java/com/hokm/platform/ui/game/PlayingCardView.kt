@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -113,19 +114,64 @@ fun PlayingCardView(
                     .border(1.dp, Color(0xFF60A5FA).copy(alpha = 0.6f), RoundedCornerShape(5.dp)),
             )
         } else {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            // عدد/خال گوشه‌ی بالا-چپ - مثل کارت‌های واقعی. این عمداً *گوشه‌ست* نه مرکز:
+            // وقتی کارت‌ها تو دست یا وسط میز روی هم overlap می‌کنن، همیشه یک نوار عمودی از
+            // سمت چپ هر کارت بیرون از کارتِ بعدی (که رویش می‌شینه) دیده می‌مونه، و چون
+            // مارکر همون‌جاست، شماره/خال کارت حتی زیر overlap هم همیشه خونا می‌مونه -
+            // بر خلاف حالت قبلی که عدد وسط کارت بود و زیر کارت بعدی کامل گم می‌شد.
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 3.dp, top = 2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 Text(
                     text = card.displayRank,
-                    fontSize = (width.value * 0.28f).sp,
+                    fontSize = (width.value * 0.24f).sp,
                     fontWeight = FontWeight.Bold,
                     color = suitColor,
+                    lineHeight = (width.value * 0.24f).sp,
                 )
                 Text(
                     text = card.displaySuit,
-                    fontSize = (width.value * 0.32f).sp,
+                    fontSize = (width.value * 0.24f).sp,
                     color = suitColor,
+                    lineHeight = (width.value * 0.24f).sp,
                 )
             }
+
+            // همون مارکر تکرار می‌شه پایین-راست (وارونه)، دقیقاً مثل کارت‌های واقعی - برای
+            // وقتی کارت‌های دیگه از سمت راست/پایین روی این کارت overlap می‌کنن.
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 3.dp, bottom = 2.dp)
+                    .graphicsLayer { rotationZ = 180f },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = card.displayRank,
+                    fontSize = (width.value * 0.24f).sp,
+                    fontWeight = FontWeight.Bold,
+                    color = suitColor,
+                    lineHeight = (width.value * 0.24f).sp,
+                )
+                Text(
+                    text = card.displaySuit,
+                    fontSize = (width.value * 0.24f).sp,
+                    color = suitColor,
+                    lineHeight = (width.value * 0.24f).sp,
+                )
+            }
+
+            // نماد بزرگ خال در مرکز کارت (تزئینی، مثل کارت‌های واقعی) - وقتی کارت overlap
+            // نداره (مثلاً کارت‌های وسط میز) کارت رو کامل و خوانا نشون می‌ده.
+            Text(
+                text = card.displaySuit,
+                fontSize = (width.value * 0.4f).sp,
+                color = suitColor.copy(alpha = 0.55f),
+                modifier = Modifier.align(Alignment.Center),
+            )
         }
     }
 }

@@ -23,11 +23,13 @@ object Routes {
     const val LOGIN = "login"
     const val OTP = "otp/{phoneNumber}"
     const val MENU = "menu"
-    const val ROOM = "room/{roomId}"
+    const val ROOM = "room/{roomId}?mode={mode}"
     const val GAME = "game/{roomId}"
 
     fun otp(phoneNumber: String) = "otp/$phoneNumber"
-    fun room(roomId: String) = "room/$roomId"
+    // mode مثلاً "AI" یا "CASUAL" - برای این‌که RoomScreen بدونه آیا اتاق سریع در برابر
+    // ربات‌هاست (که باید اتاق انتظار/کد دعوت رو نشون نده و مستقیم بره تو بازی) یا نه.
+    fun room(roomId: String, mode: String = "CASUAL") = "room/$roomId?mode=$mode"
     fun game(roomId: String) = "game/$roomId"
 }
 
@@ -82,8 +84,8 @@ fun HokmNavGraph() {
 
         composable(Routes.MENU) {
             MenuScreen(
-                onNavigateToRoom = { roomId ->
-                    navController.navigate(Routes.room(roomId))
+                onNavigateToRoom = { roomId, mode ->
+                    navController.navigate(Routes.room(roomId, mode))
                 },
                 onLogout = {
                     navController.navigate(Routes.LOGIN) {
@@ -95,11 +97,19 @@ fun HokmNavGraph() {
 
         composable(
             route = Routes.ROOM,
-            arguments = listOf(navArgument("roomId") { type = NavType.StringType }),
+            arguments = listOf(
+                navArgument("roomId") { type = NavType.StringType },
+                navArgument("mode") {
+                    type = NavType.StringType
+                    defaultValue = "CASUAL"
+                },
+            ),
         ) { backStackEntry ->
             val roomId = backStackEntry.arguments?.getString("roomId") ?: ""
+            val mode = backStackEntry.arguments?.getString("mode") ?: "CASUAL"
             RoomScreen(
                 roomId = roomId,
+                mode = mode,
                 onGameStarted = { gameRoomId ->
                     // ROOM رو از پشته حذف می‌کنیم، وگرنه با دکمه‌ی Back از GameScreen
                     // به یک RoomScreen «مرده» با state قدیمی برمی‌گردیم.
