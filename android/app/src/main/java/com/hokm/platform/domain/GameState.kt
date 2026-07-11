@@ -51,6 +51,7 @@ data class SeatView(
     val username: String? = null,
     val isHakem: Boolean = false,
     val cardCount: Int = 0,
+    val isBot: Boolean = false,
 )
 
 /**
@@ -58,13 +59,17 @@ data class SeatView(
  * دست بازیکن‌های دیگه فقط به‌صورت { cardCount } میاد، نه لیست کامل کارت — برای جلوگیری از تقلب.
  * @param usernames نگاشت seat -> نام کاربری، معمولاً از roomState گرفته می‌شه چون در game:state نیست.
  */
-fun Map<*, *>.toGameState(yourSeat: Int, usernames: Map<Int, String?> = emptyMap()): GameState {
+fun Map<*, *>.toGameState(
+    yourSeat: Int,
+    usernames: Map<Int, String?> = emptyMap(),
+    botSeats: Set<Int> = emptySet(),
+): GameState {
     val phase = this["phase"] as? String ?: ""
     val hands = this["hands"] as? Map<*, *>
 
     val handList = (hands?.get(yourSeat.toString()) as? List<*>)?.mapNotNull { item ->
         (item as? Map<*, *>)?.let { Card.fromMap(it) }
-    } ?: emptyList()
+    }?.sortedWith(compareBy({ it.suit.ordinal }, { it.power })) ?: emptyList()
 
     fun cardCountFor(seat: Int): Int {
         val entry = hands?.get(seat.toString())
@@ -85,17 +90,39 @@ fun Map<*, *>.toGameState(yourSeat: Int, usernames: Map<Int, String?> = emptyMap
 
     val scoreMap = this["scoreState"] as? Map<*, *>
     val scoreState = if (scoreMap != null) {
-        val tricksWon = (scoreMap["tricksWon"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() } ?: emptyList()
+        // سرور tricksWon رو به‌صورت آبجکت { "0": n, "1": n } می‌فرسته (چون توی جاوااسکریپت
+        // کلید عددی روی یک object هست، نه یک array واقعی) - نه یک JSON array.
+        // قبلاً اینجا با as? List<*> خونده می‌شد که همیشه fail می‌شد و emptyList برمی‌گردوند،
+        // در نتیجه تعداد دست‌های برده‌شده توی UI همیشه صفر-صفر می‌موند.
+        val tricksWonRaw = scoreMap["tricksWon"]
+        val tricksWon = when (tricksWonRaw) {
+            is List<*> -> tricksWonRaw.mapNotNull { (it as? Number)?.toInt() }
+            is Map<*, *> -> {
+                val maxTeamIndex = tricksWonRaw.keys.mapNotNull { (it as? String)?.toIntOrNull() }.maxOrNull() ?: -1
+                (0..maxTeamIndex).map { team -> (tricksWonRaw[team.toString()] as? Number)?.toInt() ?: 0 }
+            }
+            else -> emptyList()
+        }
         val tricksPlayed = (scoreMap["tricksPlayed"] as? Number)?.toInt() ?: 0
         ScoreState(tricksWon = tricksWon, tricksPlayed = tricksPlayed)
     } else null
 
     val roundResultMap = this["roundResult"] as? Map<*, *>
     val roundResult = if (roundResultMap != null) {
+        // همون مشکل tricksWon اینجا هم هست چون سرور مستقیماً scoreState.tricksWon رو کپی می‌کنه.
+        val rrTricksWonRaw = roundResultMap["tricksWon"]
+        val rrTricksWon = when (rrTricksWonRaw) {
+            is List<*> -> rrTricksWonRaw.mapNotNull { (it as? Number)?.toInt() }
+            is Map<*, *> -> {
+                val maxTeamIndex = rrTricksWonRaw.keys.mapNotNull { (it as? String)?.toIntOrNull() }.maxOrNull() ?: -1
+                (0..maxTeamIndex).map { team -> (rrTricksWonRaw[team.toString()] as? Number)?.toInt() ?: 0 }
+            }
+            else -> emptyList()
+        }
         RoundResult(
             winningTeam = (roundResultMap["winningTeam"] as? Number)?.toInt() ?: -1,
             reason = roundResultMap["reason"] as? String,
-            tricksWon = (roundResultMap["tricksWon"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() } ?: emptyList(),
+            tricksWon = rrTricksWon,
             hakemSeat = (roundResultMap["hakemSeat"] as? Number)?.toInt() ?: -1,
             hokmSuit = roundResultMap["hokmSuit"] as? String,
         )
@@ -113,6 +140,7 @@ fun Map<*, *>.toGameState(yourSeat: Int, usernames: Map<Int, String?> = emptyMap
             username = usernames[i],
             isHakem = i == hakemSeat,
             cardCount = if (i == yourSeat) handList.size else cardCountFor(i),
+            isBot = botSeats.contains(i),
         )
     }
 

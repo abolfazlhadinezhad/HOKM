@@ -281,7 +281,8 @@ class SocketManager(private val tokenManager: TokenManager) {
         try {
             val stateMap = jsonToMap(data)
             val usernames = _roomState.value?.seats?.associate { it.seat to it.username } ?: emptyMap()
-            val state = stateMap.toGameState(yourSeat = currentSeat, usernames = usernames)
+            val botSeats = _roomState.value?.seats?.filter { it.isBot }?.map { it.seat }?.toSet() ?: emptySet()
+            val state = stateMap.toGameState(yourSeat = currentSeat, usernames = usernames, botSeats = botSeats)
             _gameState.value = state
         } catch (e: Exception) {
             Log.e(TAG, "Failed to parse game state: ${e.message}")

@@ -39,7 +39,7 @@
 
   .players {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
     gap: 14px;
   }
   .player-card {
@@ -48,6 +48,7 @@
     border-radius: 12px;
     padding: 14px;
   }
+  .player-card.my-turn { border-color: #22c55e; box-shadow: 0 0 0 2px rgba(34,197,94,0.35); }
   .player-card h2 {
     font-size: 15px;
     margin: 0 0 10px;
@@ -65,6 +66,7 @@
   }
   .status-dot.on { background: #22c55e; }
   .status-dot.err { background: #ef4444; }
+  .status-dot.off { background: #64748b; }
 
   .row { display: flex; gap: 6px; margin-bottom: 8px; }
   input[type=text] {
@@ -103,19 +105,29 @@
     border-radius: 8px;
     padding: 8px;
     font-size: 12px;
-    max-height: 160px;
-    overflow-y: auto;
     white-space: pre-wrap;
     word-break: break-word;
     line-height: 1.6;
     margin-bottom: 8px;
   }
+  .turn-banner {
+    border-radius: 8px;
+    padding: 6px 8px;
+    font-size: 12px;
+    font-weight: bold;
+    margin-bottom: 8px;
+    text-align: center;
+    display: none;
+  }
+  .turn-banner.your-turn { display: block; background: #14532d; color: #4ade80; }
+  .turn-banner.waiting { display: block; background: #1e293b; color: #94a3b8; border: 1px solid #334155; }
+
   .log-box {
     background: #020617;
     border-radius: 8px;
     padding: 8px;
     font-size: 11px;
-    max-height: 140px;
+    max-height: 130px;
     overflow-y: auto;
     line-height: 1.6;
   }
@@ -133,34 +145,90 @@
     border-radius: 6px;
     padding: 6px 4px;
     text-align: center;
-    font-size: 11px;
+    font-size: 10.5px;
+    position: relative;
   }
   .seat.filled { border-color: #2563eb; }
+  .seat.bot { border-color: #7c3aed; }
+  .seat.hakem::before {
+    content: '👑';
+    position: absolute;
+    top: -8px;
+    right: 2px;
+    font-size: 11px;
+  }
+  .seat.turn { border-color: #22c55e; box-shadow: 0 0 0 1px #22c55e; }
   .seat .num { color: #64748b; }
   .seat .name { display: block; margin-top: 2px; }
+  .seat .empty-seat-btn {
+    display: block;
+    margin-top: 3px;
+    width: 100%;
+    font-size: 9.5px;
+    padding: 3px 2px;
+  }
+
+  .trick-area {
+    background: #0f172a;
+    border: 1px dashed #334155;
+    border-radius: 8px;
+    padding: 8px;
+    margin-bottom: 8px;
+    min-height: 34px;
+    font-size: 12px;
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .trick-area .empty-hint { color: #475569; font-size: 11px; }
+  .trick-card {
+    background: #fff;
+    color: #111;
+    border-radius: 5px;
+    padding: 4px 6px;
+    font-size: 12px;
+    font-weight: bold;
+  }
+  .trick-card.red { color: #dc2626; }
+  .trick-card .seat-lbl { display: block; font-size: 9px; color: #64748b; font-weight: normal; text-align: center; }
 
   .cards-row { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 8px; }
   .card-btn {
     background: #fff;
     color: #111;
     border-radius: 5px;
-    padding: 5px 7px;
-    font-size: 12px;
+    padding: 6px 8px;
+    font-size: 13px;
     font-weight: bold;
     cursor: pointer;
     border: 2px solid transparent;
   }
   .card-btn.red { color: #dc2626; }
   .card-btn:hover { border-color: #2563eb; }
+  .card-btn.disabled { opacity: 0.3; cursor: not-allowed; filter: grayscale(0.6); }
+  .card-btn.disabled:hover { border-color: transparent; }
 
   .hokm-row { display: flex; gap: 6px; margin-bottom: 8px; }
   .hokm-btn { flex: 1; font-size: 16px; }
+
+  .round-result {
+    background: #422006;
+    border: 1px solid #92400e;
+    color: #fbbf24;
+    border-radius: 8px;
+    padding: 8px;
+    font-size: 12px;
+    margin-bottom: 8px;
+    display: none;
+  }
+  .round-result.show { display: block; }
 </style>
 </head>
 <body>
 
 <h1>🃏 ابزار تست چندنفره‌ی حکم</h1>
-<div class="sub">هر پنل یک بازیکن مجازی جداست — برای تست کنار امولاتور واقعی</div>
+<div class="sub">هر پنل یک بازیکن مجازی جداست — پنل بازیکن ۱ رو روی امولاتور واقعی اجرا کن، این سه پنل رو برای بقیه‌ی صندلی‌ها استفاده کن</div>
 
 <div class="global-config">
   <label>آدرس سرور:</label>
@@ -175,6 +243,8 @@
 
 <script>
 const DEFAULT_SERVER = 'http://192.168.1.105:3000';
+const SUIT_SYMBOL = { HEARTS: '♥', DIAMONDS: '♦', CLUBS: '♣', SPADES: '♠' };
+const SUIT_LABEL_FA = { HEARTS: 'دل', DIAMONDS: 'خشت', CLUBS: 'گشنیز', SPADES: 'پیک' };
 const players = {}; // id -> state
 
 function applyServerUrlToAll() {
@@ -187,6 +257,7 @@ function applyServerUrlToAll() {
 function createPlayerCard(id, defaultUsername) {
   const el = document.createElement('div');
   el.className = 'player-card';
+  el.id = `card-${id}`;
   el.innerHTML = `
     <h2>
       <span><span class="status-dot" id="dot-${id}"></span>بازیکن ${id}</span>
@@ -222,6 +293,8 @@ function createPlayerCard(id, defaultUsername) {
       <div class="seat"><span class="num">4</span><span class="name">-</span></div>
     </div>
 
+    <div class="turn-banner" id="turnBanner-${id}"></div>
+
     <div class="hokm-row" id="hokmRow-${id}" style="display:none;">
       <button class="hokm-btn" onclick="chooseHokm('${id}','HEARTS')">♥</button>
       <button class="hokm-btn" onclick="chooseHokm('${id}','DIAMONDS')">♦</button>
@@ -229,6 +302,12 @@ function createPlayerCard(id, defaultUsername) {
       <button class="hokm-btn" onclick="chooseHokm('${id}','SPADES')">♠</button>
     </div>
 
+    <div class="round-result" id="roundResult-${id}"></div>
+
+    <div style="font-size:11px; color:#64748b; margin-bottom:4px;">کارت‌های وسط میز:</div>
+    <div class="trick-area" id="trick-${id}"><span class="empty-hint">هنوز کارتی زده نشده</span></div>
+
+    <div style="font-size:11px; color:#64748b; margin-bottom:4px;">دست شما:</div>
     <div class="cards-row" id="cards-${id}"></div>
 
     <div class="state-box" id="state-${id}">وضعیت روم: (متصل نیستید)</div>
@@ -241,6 +320,7 @@ function createPlayerCard(id, defaultUsername) {
     token: null,
     roomId: null,
     yourSeat: -1,
+    room: null,
     game: null,
   };
 }
@@ -256,7 +336,7 @@ function log(id, msg, cls) {
 
 function setDot(id, state) {
   const dot = document.getElementById(`dot-${id}`);
-  dot.className = 'status-dot' + (state === 'on' ? ' on' : state === 'err' ? ' err' : '');
+  dot.className = 'status-dot ' + (state || '');
 }
 
 async function loginAndConnect(id) {
@@ -329,7 +409,16 @@ function connectSocket(id, serverUrl, token) {
     log(id, `room:state دریافت شد`, 'evt');
     players[id].roomId = data.room.id;
     players[id].yourSeat = data.yourSeat;
-    renderRoomState(id, data);
+    players[id].room = data.room;
+    renderAll(id);
+  });
+
+  socket.on('room:closed', (data) => {
+    log(id, `اتاق بسته شد: ${data.reason}`, 'err');
+    players[id].roomId = null;
+    players[id].room = null;
+    players[id].game = null;
+    renderAll(id);
   });
 
   socket.on('game:started', (data) => {
@@ -337,25 +426,28 @@ function connectSocket(id, serverUrl, token) {
   });
 
   socket.on('game:hokm_chosen', (data) => {
-    log(id, `حکم انتخاب شد: ${data.hokmSuit}`, 'evt');
+    log(id, `حکم انتخاب شد: ${SUIT_LABEL_FA[data.hokmSuit] || data.hokmSuit}`, 'evt');
   });
 
   socket.on('game:state', (data) => {
     log(id, `game:state دریافت شد (فاز: ${data.phase || '?'})`, 'evt');
     players[id].game = data;
-    renderGameState(id, data);
+    renderAll(id);
   });
 
   socket.on('game:card_played', (data) => {
-    log(id, `کارت بازی شد توسط صندلی ${data.seat}`, 'evt');
+    const suit = data.card && data.card.suit;
+    const rank = data.card && data.card.rank;
+    log(id, `صندلی ${data.seat} کارت زد: ${rank || ''}${SUIT_SYMBOL[suit] || ''}`, 'evt');
   });
 
   socket.on('game:trick_result', (data) => {
-    log(id, `دست رو صندلی ${data.winningSeat} برد`, 'evt');
+    log(id, `این دست رو صندلی ${data.winningSeat} برد`, 'evt');
   });
 
   socket.on('game:round_over', (data) => {
-    log(id, `دور تموم شد: ${JSON.stringify(data)}`, 'evt');
+    log(id, `دور تموم شد!`, 'evt');
+    showRoundResult(id, data);
   });
 }
 
@@ -415,8 +507,11 @@ function leaveRoom(id) {
   if (!socket) return;
   socket.emit('room:leave');
   players[id].roomId = null;
+  players[id].room = null;
+  players[id].game = null;
   players[id].yourSeat = -1;
   document.getElementById(`state-${id}`).textContent = 'وضعیت روم: (خارج شدید)';
+  renderAll(id);
   log(id, 'درخواست ترک اتاق فرستاده شد', 'info');
 }
 
@@ -431,57 +526,237 @@ function chooseHokm(id, suit) {
   const socket = players[id].socket;
   if (!socket) return;
   socket.emit('game:choose_hokm', { suit });
-  log(id, `انتخاب حکم: ${suit}`, 'info');
+  log(id, `انتخاب حکم: ${SUIT_LABEL_FA[suit] || suit}`, 'info');
 }
 
-function playCard(id, cardId) {
+function playCard(id, cardId, disabled) {
+  if (disabled) return;
   const socket = players[id].socket;
   if (!socket) return;
   socket.emit('game:play_card', { cardId });
   log(id, `بازی کارت: ${cardId}`, 'info');
 }
 
-function renderRoomState(id, data) {
-  const { room, yourSeat } = data;
-  document.getElementById('seatInfo-' + id).textContent = `کد: ${room.inviteCode} | صندلی شما: ${yourSeat}`;
+async function addBotToSeat(id, seat) {
+  try {
+    log(id, `در حال افزودن ربات به صندلی ${seat} ...`, 'info');
+    await emitWithAck(id, 'room:add_bot', { seat, difficulty: 'MEDIUM' });
+    log(id, `ربات به صندلی ${seat} اضافه شد`, 'ok');
+  } catch (e) {
+    log(id, `خطا در افزودن ربات: ${e.message}`, 'err');
+  }
+}
 
-  const stateBox = document.getElementById(`state-${id}`);
-  stateBox.textContent =
-    `کد دعوت: ${room.inviteCode}\n` +
-    `وضعیت: ${room.status}\n` +
-    `صندلی شما: ${yourSeat}\n` +
-    `بازیکنان: ${room.seats.filter(s => s.userId).length}/4`;
+// ============================================================================
+// رندر
+// ============================================================================
 
+function renderAll(id) {
+  renderSeats(id);
+  renderStateBox(id);
+  renderTurnBanner(id);
+  renderHokmRow(id);
+  renderTrickArea(id);
+  renderHand(id);
+}
+
+function renderSeats(id) {
+  const room = players[id].room;
+  const game = players[id].game;
+  const yourSeat = players[id].yourSeat;
   const seatsEl = document.getElementById(`seats-${id}`);
+  if (!room) {
+    seatsEl.innerHTML = `
+      <div class="seat"><span class="num">1</span><span class="name">-</span></div>
+      <div class="seat"><span class="num">2</span><span class="name">-</span></div>
+      <div class="seat"><span class="num">3</span><span class="name">-</span></div>
+      <div class="seat"><span class="num">4</span><span class="name">-</span></div>`;
+    return;
+  }
+
+  const hakemSeat = game ? game.hakemSeat : null;
+  const turnSeat = game ? game.turnSeat : null;
+  const isHost = yourSeat === 0;
+
   seatsEl.innerHTML = '';
   room.seats.forEach((seat) => {
     const div = document.createElement('div');
-    div.className = 'seat' + (seat.userId ? ' filled' : '');
-    div.innerHTML = `<span class="num">${seat.seat + 1}</span><span class="name">${seat.displayName || 'خالی'}${seat.seat === yourSeat ? ' (شما)' : ''}</span>`;
+    const classes = ['seat'];
+    if (seat.userId) classes.push('filled');
+    if (seat.isBot) classes.push('bot');
+    if (hakemSeat === seat.seat) classes.push('hakem');
+    if (turnSeat === seat.seat) classes.push('turn');
+    div.className = classes.join(' ');
+
+    let label = seat.displayName || 'خالی';
+    if (seat.seat === yourSeat) label += ' (شما)';
+
+    div.innerHTML = `<span class="num">${seat.seat + 1}</span><span class="name">${label}</span>`;
+
+    // اگه صندلی خالیه و روم هنوز شروع نشده و من میزبانم، دکمه‌ی افزودن ربات نشون بده
+    if (!seat.userId && room.status === 'WAITING' && isHost) {
+      const btn = document.createElement('button');
+      btn.className = 'empty-seat-btn';
+      btn.textContent = '+ ربات';
+      btn.onclick = () => addBotToSeat(id, seat.seat);
+      div.appendChild(btn);
+    }
+
     seatsEl.appendChild(div);
   });
 }
 
-function renderGameState(id, data) {
-  const isHakemPhase = data.phase === 'HOKM_SELECTION';
-  const hakemRow = document.getElementById(`hokmRow-${id}`);
-  hakemRow.style.display = (isHakemPhase && data.hakemSeat === players[id].yourSeat) ? 'flex' : 'none';
+function renderStateBox(id) {
+  const room = players[id].room;
+  const game = players[id].game;
+  const yourSeat = players[id].yourSeat;
+  const stateBox = document.getElementById(`state-${id}`);
 
+  if (!room) {
+    stateBox.textContent = 'وضعیت روم: (متصل نیستید)';
+    return;
+  }
+
+  let text =
+    `کد دعوت: ${room.inviteCode}\n` +
+    `وضعیت اتاق: ${room.status}\n` +
+    `صندلی شما: ${yourSeat}\n` +
+    `بازیکنان: ${room.seats.filter(s => s.userId).length}/4`;
+
+  if (game) {
+    const yourHand = (game.hands && game.hands[yourSeat] && Array.isArray(game.hands[yourSeat]))
+      ? game.hands[yourSeat]
+      : [];
+    text +=
+      `\n--- بازی ---\n` +
+      `فاز: ${game.phase}\n` +
+      `حاکم: صندلی ${game.hakemSeat}\n` +
+      `حکم: ${game.hokmSuit ? (SUIT_LABEL_FA[game.hokmSuit] + ' ' + SUIT_SYMBOL[game.hokmSuit]) : '-'}\n` +
+      `نوبت: صندلی ${game.turnSeat}\n` +
+      `کارت‌های شما: ${yourHand.length}`;
+
+    if (game.scoreState && game.scoreState.tricksWon) {
+      const tw = game.scoreState.tricksWon;
+      text += `\nدست‌های برده‌شده — تیم ۰: ${tw[0] ?? tw['0'] ?? 0} | تیم ۱: ${tw[1] ?? tw['1'] ?? 0}`;
+    }
+  }
+
+  stateBox.textContent = text;
+}
+
+function renderTurnBanner(id) {
+  const game = players[id].game;
+  const yourSeat = players[id].yourSeat;
+  const banner = document.getElementById(`turnBanner-${id}`);
+
+  if (!game || game.phase === 'ROUND_OVER' || game.phase === 'HAKEM_SELECTION') {
+    banner.className = 'turn-banner';
+    banner.textContent = '';
+    return;
+  }
+
+  const card = document.getElementById(`card-${id}`);
+
+  if (game.phase === 'HOKM_SELECTION') {
+    if (game.hakemSeat === yourSeat) {
+      banner.className = 'turn-banner your-turn';
+      banner.textContent = '👑 شما حاکمید — خال حکم رو انتخاب کنید';
+      card.classList.add('my-turn');
+    } else {
+      banner.className = 'turn-banner waiting';
+      banner.textContent = `در انتظار انتخاب حکم توسط صندلی ${game.hakemSeat} ...`;
+      card.classList.remove('my-turn');
+    }
+    return;
+  }
+
+  if (game.phase === 'PLAYING') {
+    if (game.turnSeat === yourSeat) {
+      banner.className = 'turn-banner your-turn';
+      banner.textContent = '🎯 نوبت شماست — یک کارت بازی کنید';
+      card.classList.add('my-turn');
+    } else {
+      banner.className = 'turn-banner waiting';
+      banner.textContent = `در انتظار صندلی ${game.turnSeat} ...`;
+      card.classList.remove('my-turn');
+    }
+  }
+}
+
+function renderHokmRow(id) {
+  const game = players[id].game;
+  const yourSeat = players[id].yourSeat;
+  const isHakemPhase = game && game.phase === 'HOKM_SELECTION';
+  const hakemRow = document.getElementById(`hokmRow-${id}`);
+  hakemRow.style.display = (isHakemPhase && game.hakemSeat === yourSeat) ? 'flex' : 'none';
+}
+
+function renderTrickArea(id) {
+  const game = players[id].game;
+  const trickEl = document.getElementById(`trick-${id}`);
+
+  const currentTrick = (game && Array.isArray(game.currentTrick)) ? game.currentTrick : [];
+
+  if (currentTrick.length === 0) {
+    trickEl.innerHTML = '<span class="empty-hint">هنوز کارتی زده نشده</span>';
+    return;
+  }
+
+  trickEl.innerHTML = '';
+  currentTrick.forEach((play) => {
+    const card = play.card;
+    const isRed = (card.suit === 'HEARTS' || card.suit === 'DIAMONDS');
+    const div = document.createElement('div');
+    div.className = 'trick-card' + (isRed ? ' red' : '');
+    const suitSymbol = SUIT_SYMBOL[card.suit] || card.suit;
+    div.innerHTML = `<span class="seat-lbl">صندلی ${play.seat}</span>${card.rank}${suitSymbol}`;
+    trickEl.appendChild(div);
+  });
+}
+
+function renderHand(id) {
+  const game = players[id].game;
+  const yourSeat = players[id].yourSeat;
   const cardsRow = document.getElementById(`cards-${id}`);
   cardsRow.innerHTML = '';
-  const hand = data.hand || data.yourHand || [];
+
+  if (!game || !game.hands) return;
+
+  const hand = game.hands[yourSeat];
+  if (!Array.isArray(hand)) return; // نوبت این بازیکن نیست که ببینه، یا هنوز پخش نشده
+
+  const isMyTurn = game.phase === 'PLAYING' && game.turnSeat === yourSeat;
+  const ledSuit = game.ledSuit;
+  const hasLedSuit = ledSuit ? hand.some(c => c.suit === ledSuit) : false;
+
   hand.forEach((card) => {
-    const btn = document.createElement('div');
     const isRed = (card.suit === 'HEARTS' || card.suit === 'DIAMONDS');
+    const btn = document.createElement('div');
     btn.className = 'card-btn' + (isRed ? ' red' : '');
-    const suitSymbol = { HEARTS: '♥', DIAMONDS: '♦', CLUBS: '♣', SPADES: '♠' }[card.suit] || card.suit;
-    btn.textContent = `${card.rank || card.value}${suitSymbol}`;
-    btn.onclick = () => playCard(id, card.id);
+
+    // طبق قانون فالو کردن: اگه دست جاری خالِ شروع‌کننده داره و این بازیکن از
+    // اون خال کارت داره، فقط کارت‌های همون خال قابل‌بازی‌ان.
+    let playable = true;
+    if (isMyTurn && ledSuit && hasLedSuit && card.suit !== ledSuit) {
+      playable = false;
+    }
+    if (!isMyTurn) {
+      playable = false;
+    }
+    if (!playable) btn.classList.add('disabled');
+
+    const suitSymbol = SUIT_SYMBOL[card.suit] || card.suit;
+    btn.textContent = `${card.rank}${suitSymbol}`;
+    btn.onclick = () => playCard(id, card.id, !playable);
     cardsRow.appendChild(btn);
   });
+}
 
-  const stateBox = document.getElementById(`state-${id}`);
-  stateBox.textContent += `\n--- بازی ---\nفاز: ${data.phase}\nحاکم: صندلی ${data.hakemSeat}\nحکم: ${data.hokmSuit || '-'}\nنوبت: صندلی ${data.turnSeat}`;
+function showRoundResult(id, data) {
+  const box = document.getElementById(`roundResult-${id}`);
+  box.classList.add('show');
+  const winningTeam = data.winningTeam !== undefined ? data.winningTeam : '?';
+  box.textContent = `🏆 نتیجه‌ی دور — تیم برنده: ${winningTeam} | ${JSON.stringify(data)}`;
 }
 
 // سه پنل بازیکن پیش‌فرض بساز (بازیکن ۱ رو معمولاً روی امولاتور واقعی اجرا می‌کنی)

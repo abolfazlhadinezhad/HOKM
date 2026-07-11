@@ -108,6 +108,7 @@ fun GameScreen(
                     username = topSeatView?.username,
                     cardCount = topSeatView?.cardCount ?: 0,
                     isHakem = topSeatView?.isHakem == true,
+                    isBot = topSeatView?.isBot == true,
                     isTurn = state?.turnSeat == topSeatView?.seat && state?.phase == "PLAYING",
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -121,6 +122,7 @@ fun GameScreen(
                     username = leftSeatView?.username,
                     cardCount = leftSeatView?.cardCount ?: 0,
                     isHakem = leftSeatView?.isHakem == true,
+                    isBot = leftSeatView?.isBot == true,
                     isTurn = state?.turnSeat == leftSeatView?.seat && state?.phase == "PLAYING",
                     horizontal = true,
                     modifier = Modifier
@@ -135,6 +137,7 @@ fun GameScreen(
                     username = rightSeatView?.username,
                     cardCount = rightSeatView?.cardCount ?: 0,
                     isHakem = rightSeatView?.isHakem == true,
+                    isBot = rightSeatView?.isBot == true,
                     isTurn = state?.turnSeat == rightSeatView?.seat && state?.phase == "PLAYING",
                     horizontal = true,
                     modifier = Modifier

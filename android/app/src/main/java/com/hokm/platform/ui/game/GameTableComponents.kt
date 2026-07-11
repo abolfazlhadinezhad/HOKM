@@ -108,6 +108,7 @@ fun OpponentPod(
     isTurn: Boolean,
     modifier: Modifier = Modifier,
     horizontal: Boolean = false,
+    isBot: Boolean = false,
 ) {
     val content: @Composable () -> Unit = {
         Box(contentAlignment = Alignment.Center) {
@@ -141,7 +142,7 @@ fun OpponentPod(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             content()
-            NameAndMeta(username, isHakem, cardCount)
+            NameAndMeta(username, isHakem, cardCount, isBot)
         }
     } else {
         Column(
@@ -150,21 +151,32 @@ fun OpponentPod(
         ) {
             content()
             Spacer(modifier = Modifier.height(4.dp))
-            NameAndMeta(username, isHakem, cardCount)
+            NameAndMeta(username, isHakem, cardCount, isBot)
         }
     }
 }
 
 @Composable
-private fun NameAndMeta(username: String?, isHakem: Boolean, cardCount: Int) {
+private fun NameAndMeta(username: String?, isHakem: Boolean, cardCount: Int, isBot: Boolean = false) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = username ?: "در انتظار...",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onBackground,
-            maxLines = 1,
-            textAlign = TextAlign.Center,
-        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (isBot) {
+                Text(
+                    text = "🤖",
+                    fontSize = 10.sp,
+                )
+            }
+            Text(
+                text = username ?: "در انتظار...",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                textAlign = TextAlign.Center,
+            )
+        }
         Row(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,

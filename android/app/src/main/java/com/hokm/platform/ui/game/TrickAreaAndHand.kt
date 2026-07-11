@@ -6,6 +6,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
@@ -40,7 +41,7 @@ fun TrickArea(
 ) {
     Box(
         modifier = modifier
-            .size(200.dp, 200.dp),
+            .size(220.dp, 220.dp),
         contentAlignment = Alignment.Center,
     ) {
         cards.forEach { trickCard ->
@@ -68,7 +69,9 @@ private fun AnimatedTrickCard(
 ) {
     // آفست شروع بر اساس این‌که کارت از کدوم صندلی پرتاب شده (پایین=خودت، ۱=راست، ۲=بالا، ۳=چپ)
     val startOffset = offsetForRelativeSeat(relativeSeat, distance = 130f)
-    val restOffset = offsetForRelativeSeat(relativeSeat, distance = 30f) // کمی جابه‌جا تا کارت‌ها روی هم نیفتن کامل
+    // فاصله‌ی استراحت هر کارت باید به‌قدر کافی از مرکز فاصله داشته باشه که با کارت‌های
+    // بقیه‌ی صندلی‌ها هم‌پوشانی نکنه - وگرنه فقط آخرین کارت زده‌شده کامل معلوم می‌مونه.
+    val restOffset = offsetForRelativeSeat(relativeSeat, distance = 46f)
 
     val progress = remember { Animatable(0f) }
     val collectAnim by animateFloatAsState(
@@ -137,14 +140,24 @@ fun PlayerHandArc(
 ) {
     val cardWidth = 56.dp
     val cardHeight = 80.dp
-    val overlap = 26.dp // هرچقدر بیشتر، کارت‌ها بیشتر روی هم می‌افتن (برای جا شدن دست ۱۳تایی)
+    // حداقل بخشی از هر کارت که باید بیرون از کارت بعدی بمونه تا عدد/خالش خونا باشه.
+    val minVisibleSlice = 22.dp
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize(),
         contentAlignment = Alignment.BottomCenter,
     ) {
         val count = cards.size
+        val availableWidth = maxWidth
+        // فاصله‌ی بین کارت‌ها: با فضای موجود جا میشه (کارت‌ها فشرده‌تر) ولی هیچ‌وقت
+        // کمتر از minVisibleSlice نمی‌شه - در نتیجه به‌جای مخفی شدن کارت‌ها، دست از لبه‌ی صفحه رد میشه.
+        val overlap = if (count > 1) {
+            val fitOverlap = (availableWidth - cardWidth) / (count - 1)
+            if (fitOverlap < minVisibleSlice) minVisibleSlice else fitOverlap.coerceAtMost(cardWidth * 0.7f)
+        } else {
+            0.dp
+        }
         val totalWidth = cardWidth + overlap * (count - 1).coerceAtLeast(0)
 
         Box(
