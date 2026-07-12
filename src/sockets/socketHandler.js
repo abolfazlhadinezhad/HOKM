@@ -8,6 +8,7 @@ const { HokmMatchEngine, PHASES, PLAYERS_COUNT } = require('../game/hokm');
 const roomManager = require('./roomManager');
 const { scheduleBotTurnsIfNeeded } = require('./botRunner');
 const rankService = require('../services/rank.service');
+const matchmakingService = require('../services/matchmaking.service');
 
 const RECONNECT_TIMEOUT_MS = 60 * 1000; // 60 seconds to reconnect before seat is freed
 
@@ -143,6 +144,100 @@ function emitError(socket, message, code) {
 }
 
 /**
+ * وقتی matchmaking یک گروه ۴نفره تشکیل داد، به هر یک از این ۴ نفر (که قبلاً
+ * تو صف بودن، نه تو room) رویداد matchmaking:match_found رو می‌فرسته و
+ * به‌صورت خودکار وارد room جدید می‌کنه (معادل همون کاری که room:join انجام
+ * می‌ده، ولی بدون این‌که کلاینت مجبور باشه دستی درخواست بده).
+ */
+async function notifyMatchFormed(io, room, userIds) {
+  for (const memberUserId of userIds) {
+    const socketId = roomManager.getSocketIdForUser(memberUserId);
+    if (!socketId) continue; // کاربر بین صف‌شدن و پیدا شدن match قطع شده - room:reconnect بعداً حلش می‌کنه
+
+    const sio = io.sockets.sockets.get(socketId);
+    if (!sio) continue;
+
+    const seat = room.seats.find((s) => s.userId === memberUserId);
+    if (!seat) continue;
+
+    roomManager.trackSession(socketId, room.id, seat.seat, memberUserId);
+    sio.join(room.id);
+
+    sio.emit('matchmaking:match_found', { room, yourSeat: seat.seat });
+    sio.emit('room:state', { room, yourSeat: seat.seat });
+  }
+
+  // بعد از این‌که هر ۴ نفر seat خودشون رو دارن، بازی خودکار شروع می‌شه - برخلاف
+  // room های دستی (CASUAL/PRIVATE) که میزبان باید دکمه‌ی شروع رو بزنه، تو
+  // matchmaking هیچ «میزبان» مشخصی نیست و بازیکن‌ها انتظار دارن بلافاصله
+  // بعد از پیدا شدن match بازی شروع بشه (مثل حالت AI که همین رفتار رو داره).
+  try {
+    const { hakemSeat, revealSequence } = await roomService.startGame({ roomId: room.id });
+    const sockets = roomManager.getRoomSockets(room.id);
+    for (const sid of sockets) {
+      const sio = io.sockets.sockets.get(sid);
+      if (sio) sio.emit('game:started', { hakemSeat, revealSequence });
+    }
+    broadcastGameState(io, room.id);
+    triggerBots(io, room.id);
+  } catch (err) {
+    console.error(`[Matchmaking] خطا در شروع خودکار بازی برای room ${room.id}:`, err);
+  }
+}
+
+/**
+ * صف matchmaking رو یک بار چک می‌کنه: اگه گروه CASUAL یا RANKED جدیدی تشکیل
+ * شد، بازیکنانش رو با notifyMatchFormed مطلع می‌کنه. startMatchmakingLoop این
+ * تابع رو هر چند ثانیه صدا می‌زنه؛ خودِ اکشن‌های join/leave صف هم بعد از هر
+ * تغییر یک‌بار صداش می‌زنن تا اگه صف همون لحظه پر شده، لازم نباشه تا tick بعدی صبر کنیم.
+ */
+async function processMatchmakingQueues(io) {
+  try {
+    let casualMatch = await matchmakingService.tryFormCasualMatch();
+    while (casualMatch) {
+      await notifyMatchFormed(io, casualMatch.room, casualMatch.userIds);
+      casualMatch = await matchmakingService.tryFormCasualMatch();
+    }
+  } catch (err) {
+    console.error('[Matchmaking] خطا در پردازش صف CASUAL:', err);
+  }
+
+  try {
+    let rankedMatch = await matchmakingService.tryFormRankedMatch();
+    while (rankedMatch) {
+      await notifyMatchFormed(io, rankedMatch.room, rankedMatch.userIds);
+      rankedMatch = await matchmakingService.tryFormRankedMatch();
+    }
+  } catch (err) {
+    console.error('[Matchmaking] خطا در پردازش صف RANKED:', err);
+  }
+}
+
+const MATCHMAKING_TICK_MS = 2000;
+let matchmakingIntervalHandle = null;
+
+/**
+ * حلقه‌ی دوره‌ای matchmaking رو شروع می‌کنه (یک‌بار در کل عمر سرور صدا زده
+ * می‌شه، از sockets/index.js). idempotent - اگه از قبل شروع شده دوباره
+ * interval نمی‌سازه.
+ */
+function startMatchmakingLoop(io) {
+  if (matchmakingIntervalHandle) return;
+  matchmakingIntervalHandle = setInterval(() => {
+    processMatchmakingQueues(io).catch((err) => {
+      console.error('[Matchmaking] خطای غیرمنتظره در tick صف:', err);
+    });
+  }, MATCHMAKING_TICK_MS);
+}
+
+function stopMatchmakingLoop() {
+  if (matchmakingIntervalHandle) {
+    clearInterval(matchmakingIntervalHandle);
+    matchmakingIntervalHandle = null;
+  }
+}
+
+/**
  * Main handler — registers all events on a connected socket
  */
 function handleSocket(socket, io) {
@@ -150,6 +245,10 @@ function handleSocket(socket, io) {
   const username = socket.username;
 
   console.log(`[Socket] User connected: ${username} (${userId}) — socket ${socket.id}`);
+
+  // برای matchmaking لازمه که بشه یک event رو مستقیم به سوکت یک userId خاص
+  // فرستاد، حتی وقتی هنوز عضو هیچ room ای نیست (چون تو صفه، نه تو room).
+  roomManager.trackUserConnection(socket.id, userId);
 
   // =========================================================================
   // Room Events
@@ -322,6 +421,83 @@ function handleSocket(socket, io) {
       if (typeof callback === 'function') callback({ roomId: room.id });
     } catch (err) {
       emitError(socket, err.message, 'ADD_BOT_FAILED');
+      if (typeof callback === 'function') callback({ error: err.message });
+    }
+  });
+
+  // =========================================================================
+  // Matchmaking Events (صف CASUAL و RANKED - جایگزین ساخت/پیوستن دستی room)
+  // =========================================================================
+
+  /**
+   * data: { queueType: 'CASUAL' | 'RANKED' }
+   * بازیکن رو وارد صف مربوطه می‌کنه. اگه هم‌زمان تو یک room دیگه باشه یا از
+   * قبل تو صف باشه، خطا می‌ده. بعد از join، بلافاصله یک‌بار سعی می‌کنه صف رو
+   * ببنده (اگه دقیقاً همون لحظه ۴ نفر کامل شده باشه) - بدون نیاز به صبر تا tick بعدی.
+   */
+  socket.on('matchmaking:join_queue', async (data, callback) => {
+    try {
+      const existingRoom = roomManager.getSession(socket.id);
+      if (existingRoom) {
+        emitError(socket, 'You are already in a room. Leave first.', 'ALREADY_IN_ROOM');
+        if (typeof callback === 'function') callback({ error: 'You are already in a room. Leave first.' });
+        return;
+      }
+
+      const queueType = data?.queueType === 'RANKED' ? 'RANKED' : 'CASUAL';
+
+      const result = queueType === 'RANKED'
+        ? await matchmakingService.joinRankedQueue({ userId, displayName: username })
+        : await matchmakingService.joinCasualQueue({ userId, displayName: username });
+
+      if (result.alreadyQueued) {
+        if (typeof callback === 'function') callback({ queueType, alreadyQueued: true });
+        return;
+      }
+
+      socket.emit('matchmaking:queued', { queueType });
+      if (typeof callback === 'function') callback({ queueType, alreadyQueued: false });
+
+      // فرصت فوری بدون صبر برای tick دوره‌ای - تجربه‌ی بهتر وقتی صف همین الان پر می‌شه.
+      processMatchmakingQueues(io).catch((err) => {
+        console.error('[Matchmaking] خطا در بررسی فوری صف بعد از join:', err);
+      });
+    } catch (err) {
+      emitError(socket, err.message, 'JOIN_QUEUE_FAILED');
+      if (typeof callback === 'function') callback({ error: err.message });
+    }
+  });
+
+  /**
+   * data: { queueType: 'CASUAL' | 'RANKED' }
+   * انصراف از صف - بازیکن دکمه‌ی «لغو» رو زده.
+   */
+  socket.on('matchmaking:leave_queue', async (data, callback) => {
+    try {
+      const queueType = data?.queueType === 'RANKED' ? 'RANKED' : 'CASUAL';
+      if (queueType === 'RANKED') {
+        await matchmakingService.leaveRankedQueue({ userId });
+      } else {
+        await matchmakingService.leaveCasualQueue({ userId });
+      }
+      socket.emit('matchmaking:left_queue', { queueType });
+      if (typeof callback === 'function') callback({ queueType });
+    } catch (err) {
+      emitError(socket, err.message, 'LEAVE_QUEUE_FAILED');
+      if (typeof callback === 'function') callback({ error: err.message });
+    }
+  });
+
+  /**
+   * data: { queueType: 'CASUAL' | 'RANKED' }
+   * وضعیت فعلی صف (مدت انتظار، موقعیت تقریبی) - برای نمایش تایمر/اسپینر سمت کلاینت.
+   */
+  socket.on('matchmaking:status', async (data, callback) => {
+    try {
+      const queueType = data?.queueType === 'RANKED' ? 'RANKED' : 'CASUAL';
+      const status = await matchmakingService.getQueueStatus({ userId, queueType });
+      if (typeof callback === 'function') callback({ status });
+    } catch (err) {
       if (typeof callback === 'function') callback({ error: err.message });
     }
   });
@@ -626,6 +802,15 @@ function handleSocket(socket, io) {
   // =========================================================================
 
   socket.on('disconnect', (reason) => {
+    roomManager.untrackUserConnection(userId, socket.id);
+
+    // اگه بازیکن تو صف matchmaking بوده (نه تو یک room)، با قطع اتصال از هر دو
+    // صف خارجش می‌کنیم - وگرنه یک "روح" تو صف می‌مونه که هیچ‌وقت سوکتی نداره
+    // تا matchmaking:match_found رو دریافت کنه، و در عمل صف رو برای بقیه هم مسدود می‌کنه.
+    matchmakingService.leaveAllQueues({ userId }).catch((err) => {
+      console.error(`[Matchmaking] خطا در خروج خودکار از صف بعد از قطع اتصال (${userId}):`, err);
+    });
+
     const session = roomManager.removeSession(socket.id);
     if (session) {
       const { roomId, seat } = session;
@@ -676,3 +861,5 @@ function handleSocket(socket, io) {
 }
 
 module.exports = handleSocket;
+module.exports.startMatchmakingLoop = startMatchmakingLoop;
+module.exports.stopMatchmakingLoop = stopMatchmakingLoop;

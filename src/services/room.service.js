@@ -15,6 +15,20 @@ const { DIFFICULTIES } = require('../game/hokm/bot');
 const DEFAULT_BOT_DIFFICULTY = 'MEDIUM';
 const BOT_NAME_PREFIX_FA = 'ربات'; // نام نمایشی ربات‌ها در UI
 
+// فقط این حالت‌ها با ساخت مستقیم room.service.createRoom مجازن. RANKED عمداً
+// اینجا نیست: اتاق‌های RANKED فقط باید از طریق matchmaking.service (جفت‌سازی
+// خودکار بر اساس ELO) ساخته بشن، نه با فراخوانی مستقیم - وگرنه بازیکن‌ها
+// می‌تونن با ساختن دستی یک room با mode=RANKED و دعوت یک حریف ضعیف/دوست خودی
+// امتیاز رتبه رو دستکاری کنن. matchmaking.service از createRoomInternal
+// (پایین‌تر در همین فایل) برای ساخت این اتاق‌ها استفاده می‌کنه.
+const MANUAL_CREATE_MODES = ['CASUAL', 'PRIVATE', 'AI'];
+
+// حالت‌هایی که کد دعوت معنی داره و می‌شه باهاش joinRoomByInviteCode زد.
+// RANKED از این لیست عمداً حذف شده (بالا توضیح داده شد). AI هم چون هیچ صندلی
+// خالی برای دعوت نداره (هر ۳ صندلی دیگه همون لحظه‌ی ساخت با ربات پر می‌شن)
+// عملاً کد دعوتش استفاده‌ای نداره، ولی برای سادگی هنوز تولید می‌شه (بی‌ضرره).
+const INVITABLE_MODES = ['CASUAL', 'PRIVATE', 'AI'];
+
 class RoomError extends Error {
   constructor(message, statusCode = 400) {
     super(message);
@@ -65,35 +79,50 @@ function isBotUserId(userId) {
 }
 
 /**
- * ساخت یک اتاق جدید. سازنده به‌صورت خودکار روی seat صفر می‌شینه.
- * اگه mode برابر 'AI' باشه، بلافاصله ۳ صندلی باقیمانده با ربات پر می‌شن
- * (حالت تک‌نفره در برابر ۳ ربات).
+ * هسته‌ی مشترک ساخت room - هم createRoom (ساخت دستی توسط کاربر) و هم
+ * matchmaking.service (ساخت خودکار بعد از جفت شدن صف) از این استفاده می‌کنن.
+ * برخلاف createRoom عمومی، این تابع mode رو اعتبارسنجی نمی‌کنه (چون matchmaking
+ * از داخل خودش با mode='RANKED' صداش می‌زنه) و seat ها رو از روی یک لیست
+ * seatAssignments از پیش آماده پر می‌کنه (نه فقط seat صفر).
  *
  * @param {object} params
- * @param {string} params.creatorUserId
+ * @param {'CASUAL'|'RANKED'|'PRIVATE'|'AI'} params.mode
+ * @param {Array<{userId:string, displayName?:string}>} [params.seatAssignments] - اگه داده بشه،
+ *   seat های ۰..n-1 به‌ترتیب با این کاربران پر می‌شن (برای matchmaking که همه‌ی ۴ نفر رو یک‌جا داره).
+ *   اگه داده نشه، فقط seat صفر با creatorUserId پر می‌شه (رفتار قبلی).
+ * @param {string} [params.creatorUserId]
  * @param {string} [params.creatorDisplayName]
- * @param {'CASUAL'|'RANKED'|'PRIVATE'|'AI'} [params.mode]
- * @param {'EASY'|'MEDIUM'|'HARD'} [params.botDifficulty] - فقط برای mode='AI'
+ * @param {string} [params.botDifficulty]
  */
-async function createRoom({ creatorUserId, creatorDisplayName, mode = 'CASUAL', botDifficulty }) {
-  if (!creatorUserId) {
-    throw new RoomError('creatorUserId الزامیه');
-  }
-
+async function createRoomInternal({
+  mode,
+  seatAssignments,
+  creatorUserId,
+  creatorDisplayName,
+  botDifficulty,
+}) {
   const room = {
     id: uuidv4(),
-    inviteCode: generateInviteCode(),
+    // فقط حالت‌های قابل‌دعوت کد می‌گیرن؛ برای بقیه (مثلاً RANKED) عمداً null
+    // می‌مونه تا joinRoomByInviteCode/generateInviteCode برای این اتاق‌ها بی‌اثر باشه.
+    inviteCode: INVITABLE_MODES.includes(mode) ? generateInviteCode() : null,
     mode,
     status: 'WAITING', // WAITING -> IN_PROGRESS -> FINISHED
     createdAt: new Date().toISOString(),
-    seats: [
-      { seat: 0, userId: creatorUserId, displayName: creatorDisplayName || null, isBot: false, botDifficulty: null },
-      { seat: 1, userId: null, displayName: null, isBot: false, botDifficulty: null },
-      { seat: 2, userId: null, displayName: null, isBot: false, botDifficulty: null },
-      { seat: 3, userId: null, displayName: null, isBot: false, botDifficulty: null },
-    ],
+    seats: [0, 1, 2, 3].map((seat) => ({ seat, userId: null, displayName: null, isBot: false, botDifficulty: null })),
     game: null, // snapshot موتور بازی، بعد از start پر می‌شه
   };
+
+  if (Array.isArray(seatAssignments)) {
+    seatAssignments.forEach((assignment, index) => {
+      if (!assignment || index > 3) return;
+      room.seats[index].userId = assignment.userId;
+      room.seats[index].displayName = assignment.displayName || null;
+    });
+  } else {
+    room.seats[0].userId = creatorUserId;
+    room.seats[0].displayName = creatorDisplayName || null;
+  }
 
   if (mode === 'AI') {
     const difficulty = normalizeBotDifficulty(botDifficulty);
@@ -106,6 +135,37 @@ async function createRoom({ creatorUserId, creatorDisplayName, mode = 'CASUAL', 
 
   await saveRoom(room);
   return room;
+}
+
+/**
+ * ساخت یک اتاق جدید توسط یک کاربر (از طریق room:create). سازنده به‌صورت
+ * خودکار روی seat صفر می‌شینه. اگه mode برابر 'AI' باشه، بلافاصله ۳ صندلی
+ * باقیمانده با ربات پر می‌شن (حالت تک‌نفره در برابر ۳ ربات).
+ *
+ * mode='RANKED' اینجا عمداً رد می‌شه (RoomError) - بازی رنک فقط از طریق
+ * matchmaking.service.joinQueue قابل‌دسترسیه، نه با ساخت مستقیم room. این
+ * جلوی دستکاری امتیاز (دعوت مستقیم یک حریف دلخواه به بازی رنک) رو می‌گیره.
+ *
+ * @param {object} params
+ * @param {string} params.creatorUserId
+ * @param {string} [params.creatorDisplayName]
+ * @param {'CASUAL'|'PRIVATE'|'AI'} [params.mode]
+ * @param {'EASY'|'MEDIUM'|'HARD'} [params.botDifficulty] - فقط برای mode='AI'
+ */
+async function createRoom({ creatorUserId, creatorDisplayName, mode = 'CASUAL', botDifficulty }) {
+  if (!creatorUserId) {
+    throw new RoomError('creatorUserId الزامیه');
+  }
+
+  if (!MANUAL_CREATE_MODES.includes(mode)) {
+    throw new RoomError(
+      mode === 'RANKED'
+        ? 'اتاق رنک نمی‌شه مستقیم ساخت - از صف matchmaking استفاده کن'
+        : `mode نامعتبره: ${mode}`,
+    );
+  }
+
+  return createRoomInternal({ mode, creatorUserId, creatorDisplayName, botDifficulty });
 }
 
 async function requireRoom(roomId) {
@@ -144,13 +204,21 @@ async function joinRoom({ roomId, userId, displayName }) {
 }
 
 /**
- * پیوستن با کد دعوت (برای اتاق‌های PRIVATE)
+ * پیوستن با کد دعوت (برای اتاق‌های CASUAL/PRIVATE/AI). اتاق‌های RANKED از
+ * ابتدا inviteCode ندارن (createRoomInternal)، ولی این چک صریح یک لایه‌ی
+ * دفاعی اضافه‌ست در برابر هر مسیر دیگه‌ای که ممکنه یک کد نامعتبر رو resolve کنه.
  */
 async function joinRoomByInviteCode({ inviteCode, userId, displayName }) {
   const roomId = await getRoomIdByInviteCode(inviteCode);
   if (!roomId) {
     throw new RoomError('کد دعوت نامعتبره یا منقضی شده', 404);
   }
+
+  const room = await getRoom(roomId);
+  if (room && !INVITABLE_MODES.includes(room.mode)) {
+    throw new RoomError('این نوع اتاق با کد دعوت قابل‌پیوستن نیست', 400);
+  }
+
   return joinRoom({ roomId, userId, displayName });
 }
 
@@ -286,6 +354,7 @@ module.exports = {
   RoomError,
   generateInviteCode,
   createRoom,
+  createRoomInternal,
   requireRoom,
   joinRoom,
   joinRoomByInviteCode,
@@ -297,4 +366,6 @@ module.exports = {
   isRoomAllBots,
   normalizeBotDifficulty,
   DEFAULT_BOT_DIFFICULTY,
+  MANUAL_CREATE_MODES,
+  INVITABLE_MODES,
 };

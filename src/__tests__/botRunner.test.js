@@ -50,6 +50,15 @@ function makeBroadcastFns() {
 
 const fakeIo = {}; // botRunner فقط io رو دست‌نخورده پاس می‌ده به broadcastFns
 
+// چند تا از تست‌های زیر (مخصوصاً اونایی که کل یک match یا کل یک دست رو با
+// ربات جلو می‌برن) صدها iteration واقعی async انجام می‌دن. زمان timeout پیش‌فرض
+// جست (۵۰۰۰ms) وقتی این فایل تنهایی اجرا بشه معمولاً کافیه، ولی وقتی کل سوییت
+// (npm test) با هم اجرا می‌شه و CPU بین چند worker/test-suite تقسیم می‌شه، همین
+// تست‌ها می‌تونن به‌سادگی از ۵ ثانیه بیشتر طول بکشن و timeout بگیرن - بدون این‌که
+// واقعاً باگی وجود داشته باشه. برای جلوگیری از این false negative، timeout این
+// فایل رو بالاتر می‌بریم.
+jest.setTimeout(30000);
+
 // botRunner بین هر اکشن ربات یک تاخیر مصنوعی ۶۰۰-۱۴۰۰ میلی‌ثانیه‌ای (randomDelay)
 // می‌ذاره تا رفتار طبیعی‌تر به نظر برسه. برای اینکه تست‌ها سریع اجرا بشن، بدون
 // اینکه منطق داخلی botRunner رو تغییر بدیم، global.setTimeout رو طوری موک
@@ -158,14 +167,21 @@ describe('botRunner', () => {
   });
 
   describe('scheduleBotTurnsIfNeeded — فاز PLAYING', () => {
+    // هر بار id متفاوتی می‌سازیم (نه یک 'room-3' ثابت برای همه‌ی تست‌های این
+    // describe). اگه یک تست به هر دلیلی (مثلاً کندی ماشین) واقعاً timeout بگیره،
+    // پرامیس در پس‌زمینه ممکنه هنوز در حال اجرا باشه و roomId رو در قفل
+    // processingRooms نگه داره؛ استفاده از یک roomId مشترک بین تست‌ها باعث می‌شد
+    // این نشتی، تست بعدی (که همون roomId رو داره) رو هم به‌اشتباه fail کنه.
+    let roomCounter = 0;
     function setupPlayingRoom(allBots = false) {
       const engine = makeMatchEngine(sequenceRng([0.05, 0.15, 0.25, 0.35, 0.45]));
       const { hakemSeat } = engine.dealForHakem();
       engine.chooseHokm(hakemSeat, 'SPADES');
 
+      roomCounter += 1;
       const botSeats = allBots ? [0, 1, 2, 3] : [engine.roundEngine.turnSeat];
       const room = {
-        id: 'room-3',
+        id: `room-playing-${roomCounter}`,
         status: 'IN_PROGRESS',
         seats: makeBotSeats(botSeats),
         game: engine.toJSON(),

@@ -24,6 +24,23 @@ jest.mock('../services/rank.service', () => ({
   applyRankedMatchResult: jest.fn().mockResolvedValue({ seasonId: null, playerResults: [] }),
 }));
 
+// matchmaking.service (به‌صورت غیرمستقیم، از طریق socketHandler.js) به config/redis
+// وصل می‌شه که یک اتصال *واقعی* ioredis می‌سازه. اگه mock نشه، هر بار این فایل تست
+// اجرا بشه یک اتصال واقعی (و بی‌نتیجه، چون Redis روی ماشین تست وجود نداره) باز
+// می‌مونه که هرگز بسته نمی‌شه؛ این باعث می‌شه جست بعد از تموم‌شدن تست‌ها مجبور بشه
+// worker رو force-exit کنه و در اجرای کامل (npm test) روی کل سوییت کندی/ناپایداری
+// (و گاهی timeout در تست‌های دیگه) ایجاد کنه.
+jest.mock('../services/matchmaking.service', () => ({
+  tryFormCasualMatch: jest.fn().mockResolvedValue(null),
+  tryFormRankedMatch: jest.fn().mockResolvedValue(null),
+  joinCasualQueue: jest.fn().mockResolvedValue({}),
+  joinRankedQueue: jest.fn().mockResolvedValue({}),
+  leaveCasualQueue: jest.fn().mockResolvedValue(undefined),
+  leaveRankedQueue: jest.fn().mockResolvedValue(undefined),
+  leaveAllQueues: jest.fn().mockResolvedValue(undefined),
+  getQueueStatus: jest.fn().mockResolvedValue({}),
+}));
+
 const { getRoom, saveRoom } = require('../services/gameState.repository');
 const roomManager = require('../sockets/roomManager');
 const handleSocket = require('../sockets/socketHandler');

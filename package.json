@@ -17,6 +17,12 @@
   "keywords": [],
   "author": "",
   "license": "ISC",
+  "jest": {
+    "testPathIgnorePatterns": [
+      "/node_modules/",
+      "/src/__tests__/helpers/"
+    ]
+  },
   "devDependencies": {
     "jest": "^30.4.2",
     "nodemon": "^3.1.14",

@@ -5,6 +5,7 @@ const createApp = require('./app');
 const setupSocket = require('./sockets');
 const prisma = require('./config/prisma');
 const redis = require('./config/redis');
+const handleSocket = require('./sockets/socketHandler');
 
 const PORT = process.env.PORT || 3000;
 
@@ -24,6 +25,7 @@ async function startServer() {
   // خاموشی تمیز - قطع اتصال دیتابیس و Redis قبل از بسته‌شدن پروسه
   const gracefulShutdown = async (signal) => {
     console.log(`\n${signal} دریافت شد. در حال خاموشی تمیز...`);
+    handleSocket.stopMatchmakingLoop();
     httpServer.close(async () => {
       await prisma.$disconnect();
       redis.disconnect();

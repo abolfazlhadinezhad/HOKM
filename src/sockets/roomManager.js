@@ -8,6 +8,28 @@ const sessions = new Map();
 // roomId → Set<socketId>
 const roomSockets = new Map();
 
+// userId → socketId - مستقل از room، از لحظه‌ی اتصال سوکت (connection) پر
+// می‌شه (نه فقط بعد از room:join). برای matchmaking لازمه: بازیکنی که تو صف
+// نشسته هنوز هیچ room ای نداره، پس roomSockets/getSocketByUser کافی نیست -
+// باید بشه یک event (مثلاً matchmaking:match_found) رو مستقیم به سوکت یک
+// userId خاص فرستاد بدون این‌که از قبل بدونیم تو کدوم room قراره باشه.
+const userSockets = new Map();
+
+function trackUserConnection(socketId, userId) {
+  userSockets.set(userId, socketId);
+}
+
+function untrackUserConnection(userId, socketId) {
+  // فقط اگه هنوز همون سوکته پاک کن - جلوی race با یک اتصال جدیدتر از همون کاربر
+  if (userSockets.get(userId) === socketId) {
+    userSockets.delete(userId);
+  }
+}
+
+function getSocketIdForUser(userId) {
+  return userSockets.get(userId) || null;
+}
+
 function trackSession(socketId, roomId, seat, userId) {
   sessions.set(socketId, { roomId, seat, userId });
 
@@ -69,4 +91,7 @@ module.exports = {
   getRoomSockets,
   isUserInRoom,
   getSocketByUser,
+  trackUserConnection,
+  untrackUserConnection,
+  getSocketIdForUser,
 };

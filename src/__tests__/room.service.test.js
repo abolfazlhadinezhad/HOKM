@@ -69,6 +69,102 @@ describe('room.service — ربات‌ها (فاز ۸)', () => {
       });
       expect(room.seats.slice(1).every((s) => s.botDifficulty === 'MEDIUM')).toBe(true);
     });
+
+    test('mode=PRIVATE با موفقیت ساخته می‌شه و کد دعوت واقعی داره (فاز تکمیلی PRIVATE)', async () => {
+      const room = await roomService.createRoom({
+        creatorUserId: 'u1',
+        creatorDisplayName: 'علی',
+        mode: 'PRIVATE',
+      });
+      expect(room.mode).toBe('PRIVATE');
+      expect(typeof room.inviteCode).toBe('string');
+      expect(room.inviteCode.length).toBe(6);
+      expect(room.seats[0].userId).toBe('u1');
+    });
+
+    test('mode=RANKED با ساخت مستقیم رد می‌شه - فقط matchmaking اجازه‌ی ساخت داره', async () => {
+      await expect(
+        roomService.createRoom({ creatorUserId: 'u1', mode: 'RANKED' }),
+      ).rejects.toThrow(/matchmaking/);
+    });
+
+    test('mode نامعتبر (رشته‌ی دلخواه) رد می‌شه', async () => {
+      await expect(
+        roomService.createRoom({ creatorUserId: 'u1', mode: 'NOT_A_REAL_MODE' }),
+      ).rejects.toThrow(/نامعتبره/);
+    });
+  });
+
+  describe('createRoomInternal (استفاده‌ی داخلی matchmaking.service)', () => {
+    test('mode=RANKED با seatAssignments هر ۴ صندلی رو پر می‌کنه و inviteCode ندارد', async () => {
+      const room = await roomService.createRoomInternal({
+        mode: 'RANKED',
+        seatAssignments: [
+          { userId: 'u1', displayName: 'یک' },
+          { userId: 'u2', displayName: 'دو' },
+          { userId: 'u3', displayName: 'سه' },
+          { userId: 'u4', displayName: 'چهار' },
+        ],
+      });
+
+      expect(room.mode).toBe('RANKED');
+      expect(room.inviteCode).toBeNull();
+      expect(room.seats.map((s) => s.userId)).toEqual(['u1', 'u2', 'u3', 'u4']);
+      expect(room.seats.every((s) => !s.isBot)).toBe(true);
+    });
+
+    test('mode=CASUAL با seatAssignments کد دعوت واقعی داره (قابل‌پیوستن با کد)', async () => {
+      const room = await roomService.createRoomInternal({
+        mode: 'CASUAL',
+        seatAssignments: [
+          { userId: 'u1' }, { userId: 'u2' }, { userId: 'u3' }, { userId: 'u4' },
+        ],
+      });
+      expect(typeof room.inviteCode).toBe('string');
+    });
+  });
+
+  describe('joinRoomByInviteCode — محدودیت روی حالت‌های قابل‌دعوت', () => {
+    test('اتاق RANKED با کد دعوت (حتی اگه یک کد نامعتبر resolve بشه) رد می‌شه', async () => {
+      const rankedRoom = {
+        id: 'ranked-room-1',
+        inviteCode: null,
+        mode: 'RANKED',
+        status: 'WAITING',
+        seats: [
+          { seat: 0, userId: 'u1', isBot: false },
+          { seat: 1, userId: null, isBot: false },
+          { seat: 2, userId: null, isBot: false },
+          { seat: 3, userId: null, isBot: false },
+        ],
+      };
+      getRoomIdByInviteCode.mockResolvedValue('ranked-room-1');
+      getRoom.mockResolvedValue(rankedRoom);
+
+      await expect(
+        roomService.joinRoomByInviteCode({ inviteCode: 'ANYCODE', userId: 'u2' }),
+      ).rejects.toThrow(/قابل‌پیوستن نیست/);
+    });
+
+    test('اتاق PRIVATE با کد دعوت معتبر با موفقیت پیوسته می‌شه', async () => {
+      const privateRoom = {
+        id: 'private-room-1',
+        inviteCode: 'ABC123',
+        mode: 'PRIVATE',
+        status: 'WAITING',
+        seats: [
+          { seat: 0, userId: 'u1', isBot: false },
+          { seat: 1, userId: null, isBot: false },
+          { seat: 2, userId: null, isBot: false },
+          { seat: 3, userId: null, isBot: false },
+        ],
+      };
+      getRoomIdByInviteCode.mockResolvedValue('private-room-1');
+      getRoom.mockResolvedValue(privateRoom);
+
+      const updated = await roomService.joinRoomByInviteCode({ inviteCode: 'ABC123', userId: 'u2' });
+      expect(updated.seats.find((s) => s.userId === 'u2')).toBeTruthy();
+    });
   });
 
   describe('addBotToSeat', () => {

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Login
+import androidx.compose.material.icons.filled.MilitaryTech
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -126,6 +127,15 @@ fun MenuScreen(
             )
 
             Spacer(modifier = Modifier.height(20.dp))
+
+            PlayRankedCard(
+                enabled = !viewModel.isLoading,
+                onClick = {
+                    viewModel.createRoom(mode = "RANKED") { roomId -> onNavigateToRoom(roomId, "RANKED") }
+                },
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             CreateRoomCard(
                 enabled = !viewModel.isLoading,
@@ -418,6 +428,54 @@ private fun CreateRoomCard(enabled: Boolean, onClick: () -> Unit) {
                 )
             }
             Icon(imageVector = Icons.Filled.Groups, contentDescription = null, tint = Color.White.copy(alpha = 0.9f))
+        }
+    }
+}
+
+/** ساخت یک اتاق RANKED - نتیجه‌ی این بازی روی ELO و لیگ فصل جاری اثر می‌ذاره. */
+@Composable
+private fun PlayRankedCard(enabled: Boolean, onClick: () -> Unit) {
+    Card(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(10.dp, RoundedCornerShape(18.dp), spotColor = Color(0xFFCD7F32).copy(alpha = 0.6f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.linearGradient(colors = listOf(Color(0xFFE0A339), Color(0xFF9C6A1E))),
+                )
+                .padding(vertical = 18.dp, horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(imageVector = Icons.Filled.MilitaryTech, contentDescription = null, tint = Color.White)
+            }
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "بازی رنک",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "امتیاز و لیگ فصل جاریت رو بالا ببر",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.85f),
+                )
+            }
         }
     }
 }
