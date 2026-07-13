@@ -21,6 +21,9 @@ import com.hokm.platform.ui.matchmaking.MatchmakingScreen
 import com.hokm.platform.ui.menu.MenuScreen
 import com.hokm.platform.ui.rank.RankScreen
 import com.hokm.platform.ui.room.RoomScreen
+import com.hokm.platform.ui.shop.ShopScreen
+import com.hokm.platform.ui.wallet.GemStoreScreen
+import com.hokm.platform.ui.wallet.WalletScreen
 
 object Routes {
     const val LOGIN = "login"
@@ -30,6 +33,9 @@ object Routes {
     const val GAME = "game/{roomId}"
     const val RANK = "rank"
     const val MATCHMAKING = "matchmaking/{queueType}"
+    const val WALLET = "wallet"
+    const val SHOP = "shop"
+    const val GEM_STORE = "gem_store"
 
     fun otp(phoneNumber: String) = "otp/$phoneNumber"
     // mode مثلاً "AI"، "CASUAL"، "MATCHMAKING_CASUAL" یا "MATCHMAKING_RANKED" - برای
@@ -100,6 +106,12 @@ fun HokmNavGraph() {
                 onNavigateToRank = {
                     navController.navigate(Routes.RANK)
                 },
+                onNavigateToWallet = {
+                    navController.navigate(Routes.WALLET)
+                },
+                onNavigateToShop = {
+                    navController.navigate(Routes.SHOP)
+                },
                 onLogout = {
                     navController.navigate(Routes.LOGIN) {
                         popUpTo(0) { inclusive = true }
@@ -110,6 +122,36 @@ fun HokmNavGraph() {
 
         composable(Routes.RANK) {
             RankScreen(
+                onBack = { navController.popBackStack() },
+            )
+        }
+
+        composable(Routes.WALLET) {
+            WalletScreen(
+                onBack = { navController.popBackStack() },
+                onNavigateToShop = {
+                    navController.navigate(Routes.SHOP)
+                },
+                onNavigateToGemStore = {
+                    navController.navigate(Routes.GEM_STORE)
+                },
+            )
+        }
+
+        composable(Routes.SHOP) {
+            ShopScreen(
+                onBack = { navController.popBackStack() },
+                onNavigateToWallet = {
+                    navController.navigate(Routes.WALLET)
+                },
+                onNavigateToGemStore = {
+                    navController.navigate(Routes.GEM_STORE)
+                },
+            )
+        }
+
+        composable(Routes.GEM_STORE) {
+            GemStoreScreen(
                 onBack = { navController.popBackStack() },
             )
         }

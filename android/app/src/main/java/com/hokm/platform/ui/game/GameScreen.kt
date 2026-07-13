@@ -25,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -456,6 +457,8 @@ private fun MatchOverOverlay(
     val youWon = result.winningTeam == yourTeam
     // تغییر امتیازی که مخصوص همین بازیکنه (اگه بازی RANKED نبوده، rankChanges اصلاً null هست).
     val yourRankChange = result.rankChanges?.find { it.seat == yourSeat }
+    // پاداش سکه‌ای که خودِ این بازیکن گرفته (فاز ۱۰) - برای همه‌ی mode ها پر می‌شه.
+    val yourCoinReward = result.coinRewards.find { it.seat == yourSeat }
 
     Box(
         modifier = Modifier
@@ -484,8 +487,13 @@ private fun MatchOverOverlay(
                 color = MaterialTheme.colorScheme.onSurface,
             )
 
+            if (yourCoinReward != null) {
+                Spacer(modifier = Modifier.height(16.dp))
+                CoinRewardCard(yourCoinReward)
+            }
+
             if (yourRankChange != null) {
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(16.dp))
                 RankChangeCard(yourRankChange)
             }
 
@@ -494,6 +502,38 @@ private fun MatchOverOverlay(
                 Text(text = "بازگشت به منو")
             }
         }
+    }
+}
+
+/** نمایش پاداش سکه‌ی پایان بازی - فاز ۱۰. برای همه‌ی mode ها نشون داده می‌شه (RANKED/CASUAL/PRIVATE/AI). */
+@Composable
+private fun CoinRewardCard(reward: com.hokm.platform.domain.CoinReward) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(com.hokm.platform.ui.theme.Yellow400.copy(alpha = 0.14f))
+            .padding(vertical = 12.dp, horizontal = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = androidx.compose.material.icons.Icons.Filled.MonetizationOn,
+            contentDescription = null,
+            tint = com.hokm.platform.ui.theme.Yellow400,
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+            text = "+${reward.coinAwarded} سکه",
+            style = MaterialTheme.typography.titleMedium,
+            color = com.hokm.platform.ui.theme.Yellow400,
+            fontWeight = FontWeight.Bold,
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = "(موجودی: ${reward.coinBalance})",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

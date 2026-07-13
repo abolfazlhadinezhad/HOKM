@@ -69,12 +69,14 @@ data class SeatView(
 /**
  * خروجی رویداد game:match_over - وقتی یک تیم به ۷ ست برسه و کل بازی تموم بشه.
  * rankChanges فقط برای بازی‌های RANKED پر می‌شه؛ برای CASUAL/AI همیشه null هست
- * (سرور به‌ازای این حالت‌ها اصلاً امتیازی محاسبه نمی‌کنه).
+ * (سرور به‌ازای این حالت‌ها اصلاً امتیازی محاسبه نمی‌کنه). coinRewards برای
+ * همه‌ی mode ها پر می‌شه (ربات‌ها و بازیکن رهاکننده‌ی بازی توش نیستن).
  */
 data class MatchResult(
     val winningTeam: Int,
     val setsWon: List<Int> = emptyList(),
     val rankChanges: List<RankChange>? = null,
+    val coinRewards: List<CoinReward> = emptyList(),
 )
 
 /**

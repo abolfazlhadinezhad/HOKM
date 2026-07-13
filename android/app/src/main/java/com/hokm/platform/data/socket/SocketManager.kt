@@ -2,6 +2,7 @@ package com.hokm.platform.data.socket
 
 import android.util.Log
 import com.hokm.platform.BuildConfig
+import com.hokm.platform.domain.CoinReward
 import com.hokm.platform.domain.GameState
 import com.hokm.platform.domain.MatchResult
 import com.hokm.platform.domain.QueueStatus
@@ -424,9 +425,29 @@ class SocketManager(private val tokenManager: TokenManager) {
                 }
             } else null
 
+            // coinRewards برای همه‌ی mode ها پر می‌شه (RANKED/CASUAL/PRIVATE/AI)؛
+            // ربات‌ها و بازیکنی که باعث رها‌شدن بازی شده توش نیستن (فاز ۱۰).
+            val coinRewardsRaw = data?.optJSONArray("coinRewards")
+            val coinRewards = if (coinRewardsRaw != null) {
+                (0 until coinRewardsRaw.length()).mapNotNull { i ->
+                    val entry = coinRewardsRaw.optJSONObject(i) ?: return@mapNotNull null
+                    CoinReward(
+                        userId = entry.optString("userId"),
+                        seat = entry.optInt("seat", -1),
+                        coinAwarded = entry.optInt("coinAwarded", 0),
+                        coinBalance = entry.optInt("coinBalance", 0),
+                    )
+                }
+            } else emptyList()
+
             coroutineScopeEmit(
                 _matchOver,
-                MatchResult(winningTeam = winningTeam, setsWon = setsWon, rankChanges = rankChanges),
+                MatchResult(
+                    winningTeam = winningTeam,
+                    setsWon = setsWon,
+                    rankChanges = rankChanges,
+                    coinRewards = coinRewards,
+                ),
             )
         }
 

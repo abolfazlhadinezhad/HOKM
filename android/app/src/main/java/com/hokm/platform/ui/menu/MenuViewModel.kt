@@ -9,12 +9,14 @@ import androidx.lifecycle.viewModelScope
 import com.hokm.platform.HokmApp
 import com.hokm.platform.domain.RankSummary
 import com.hokm.platform.domain.User
+import com.hokm.platform.domain.WalletSummary
 import kotlinx.coroutines.launch
 
 class MenuViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as HokmApp
     private val authRepository = app.container.authRepository
     private val rankRepository = app.container.rankRepository
+    private val economyRepository = app.container.economyRepository
     private val socketManager = app.container.socketManager
 
     var user by mutableStateOf<User?>(null)
@@ -32,6 +34,11 @@ class MenuViewModel(application: Application) : AndroidViewModel(application) {
     // خلاصه‌ی رتبه برای نمایش فشرده در منو - خطای این درخواست عمداً نادیده گرفته
     // می‌شه (rankSummary همون null می‌مونه) چون نبود این کارت نباید کل منو رو خراب کنه.
     var rankSummary by mutableStateOf<RankSummary?>(null)
+        private set
+
+    // موجودی سکه/الماس برای نمایش فشرده تو منو (فاز ۱۰) - مثل rankSummary، خطای
+    // این درخواست عمداً بی‌سروصدا نادیده گرفته می‌شه؛ نبودش نباید کل منو رو خراب کنه.
+    var wallet by mutableStateOf<WalletSummary?>(null)
         private set
 
     fun loadUser() {
@@ -62,6 +69,16 @@ class MenuViewModel(application: Application) : AndroidViewModel(application) {
                 rankSummary = rankRepository.getMyRank()
             } catch (_: Exception) {
                 // Best effort - کارت رنک تو منو صرفاً یه پیش‌نمایشه، شکست خوردنش نباید مانع بقیه‌ی منو بشه.
+            }
+        }
+    }
+
+    fun loadWallet() {
+        viewModelScope.launch {
+            try {
+                wallet = economyRepository.getMyWallet()
+            } catch (_: Exception) {
+                // Best effort - نبود موجودی نباید مانع بقیه‌ی منو بشه؛ کاربر تو کیف‌پول می‌تونه دوباره ببینه.
             }
         }
     }

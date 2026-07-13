@@ -64,4 +64,8 @@ object ApiClient {
     fun createRankApi(tokenManager: TokenManager): RankApi {
         return buildRetrofit(tokenManager).create(RankApi::class.java)
     }
+
+    fun createEconomyApi(tokenManager: TokenManager): EconomyApi {
+        return buildRetrofit(tokenManager).create(EconomyApi::class.java)
+    }
 }

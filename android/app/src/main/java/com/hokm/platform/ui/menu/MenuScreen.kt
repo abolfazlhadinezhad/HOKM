@@ -2,6 +2,7 @@ package com.hokm.platform.ui.menu
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,11 +20,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Diamond
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.MilitaryTech
+import androidx.compose.material.icons.filled.MonetizationOn
+import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -36,12 +40,17 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -51,20 +60,25 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hokm.platform.domain.QueueType
 import com.hokm.platform.domain.RankSummary
+import com.hokm.platform.domain.WalletSummary
 import com.hokm.platform.ui.theme.Blue500
 import com.hokm.platform.ui.theme.Blue700
 import com.hokm.platform.ui.theme.Dark800
 import com.hokm.platform.ui.theme.Dark900
 import com.hokm.platform.ui.theme.Green500
+import com.hokm.platform.ui.theme.Yellow400
 
 @Composable
 fun MenuScreen(
     onNavigateToRoom: (String, String) -> Unit,
     onNavigateToMatchmaking: (QueueType) -> Unit,
     onNavigateToRank: () -> Unit,
+    onNavigateToWallet: () -> Unit,
+    onNavigateToShop: () -> Unit,
     onLogout: () -> Unit,
     viewModel: MenuViewModel = viewModel(),
 ) {
@@ -74,6 +88,23 @@ fun MenuScreen(
     LaunchedEffect(Unit) {
         viewModel.loadUser()
         viewModel.loadRankSummary()
+        viewModel.loadWallet()
+    }
+
+    // موجودی رو هر بار که منو دوباره resume می‌شه (مثلاً برگشت از شاپ/کیف‌پول بعد از
+    // خرید یا claim جایزه‌ی روزانه) تازه کن، نه فقط یک‌بار موقع ورود اول به منو.
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    val latestViewModel by rememberUpdatedState(viewModel)
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                latestViewModel.loadWallet()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     LaunchedEffect(viewModel.sessionExpired) {
@@ -118,7 +149,9 @@ fun MenuScreen(
                 username = viewModel.user?.username,
                 isLoading = viewModel.isLoading && viewModel.user == null,
                 rankSummary = viewModel.rankSummary,
+                wallet = viewModel.wallet,
                 onNavigateToRank = onNavigateToRank,
+                onNavigateToWallet = onNavigateToWallet,
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -127,6 +160,10 @@ fun MenuScreen(
                 rankSummary = viewModel.rankSummary,
                 onClick = onNavigateToRank,
             )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            ShopAccessCard(onClick = onNavigateToShop)
 
             Spacer(modifier = Modifier.height(20.dp))
 
@@ -319,75 +356,102 @@ private fun UserGreetingCard(
     username: String?,
     isLoading: Boolean,
     rankSummary: RankSummary?,
+    wallet: WalletSummary?,
     onNavigateToRank: () -> Unit,
+    onNavigateToWallet: () -> Unit,
 ) {
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(Color.White.copy(alpha = 0.06f))
             .padding(vertical = 14.dp, horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .background(
-                    Brush.linearGradient(colors = listOf(Blue500, Blue700)),
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = username?.take(1)?.uppercase() ?: "؟",
-                color = Color.White,
-                fontWeight = FontWeight.Bold,
-                fontSize = 18.sp,
-            )
-        }
-        Spacer(modifier = Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "خوش اومدی",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (isLoading) {
-                Spacer(modifier = Modifier.height(4.dp))
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-            } else {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(colors = listOf(Blue500, Blue700)),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
                 Text(
-                    text = username ?: "بازیکن",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
+                    text = username?.take(1)?.uppercase() ?: "؟",
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
                 )
+            }
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "خوش اومدی",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (isLoading) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                } else {
+                    Text(
+                        text = username ?: "بازیکن",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                }
+            }
+
+            // بج کوچیک لیگ - با تپ روی نام کاربری/بج، مستقیم به صفحه‌ی آمار/رنک می‌ره.
+            // rankSummary تا وقتی درخواست تموم نشده null هست؛ در اون حالت فقط یک آیکون خنثی نشون داده می‌شه.
+            IconButton(onClick = onNavigateToRank) {
+                if (rankSummary != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(rankSummary.tier.color.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.EmojiEvents,
+                            contentDescription = rankSummary.tier.displayName,
+                            tint = rankSummary.tier.color,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.EmojiEvents,
+                        contentDescription = "رتبه و آمار",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
 
-        // بج کوچیک لیگ - با تپ روی نام کاربری/بج، مستقیم به صفحه‌ی آمار/رنک می‌ره.
-        // rankSummary تا وقتی درخواست تموم نشده null هست؛ در اون حالت فقط یک آیکون خنثی نشون داده می‌شه.
-        IconButton(onClick = onNavigateToRank) {
-            if (rankSummary != null) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(rankSummary.tier.color.copy(alpha = 0.18f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.EmojiEvents,
-                        contentDescription = rankSummary.tier.displayName,
-                        tint = rankSummary.tier.color,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            } else {
-                Icon(
-                    imageVector = Icons.Filled.EmojiEvents,
-                    contentDescription = "رتبه و آمار",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        // چیپ موجودی سکه/الماس (فاز ۱۰) - با تپ مستقیم به کیف‌پول می‌ره. تا وقتی
+        // wallet لود نشده (null) اصلاً نشون داده نمی‌شه تا جای خالی/صفر گمراه‌کننده نباشه.
+        if (wallet != null) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White.copy(alpha = 0.05f))
+                    .clickable(onClick = onNavigateToWallet)
+                    .padding(vertical = 8.dp, horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(imageVector = Icons.Filled.MonetizationOn, contentDescription = null, tint = Yellow400, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(text = "${wallet.coinBalance}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onBackground)
+                Spacer(modifier = Modifier.width(12.dp))
+                Icon(imageVector = Icons.Filled.Diamond, contentDescription = null, tint = Blue500, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(text = "${wallet.gemBalance}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onBackground)
+                Spacer(modifier = Modifier.weight(1f))
+                Text(text = "کیف‌پول", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -573,6 +637,48 @@ private fun RankAccessCard(rankSummary: RankSummary?, onClick: () -> Unit) {
                     } else {
                         "دیدن لیگ، امتیاز و لیدربرد"
                     },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/** دسترسی سریع به شاپ از منوی اصلی - خرید طرح کارت، تم میز و بقیه‌ی آیتم‌های تزئینی (فاز ۱۰). */
+@Composable
+private fun ShopAccessCard(onClick: () -> Unit) {
+    Card(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.05f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 14.dp, horizontal = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Blue500.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(imageVector = Icons.Filled.ShoppingBag, contentDescription = null, tint = Blue500, modifier = Modifier.size(20.dp))
+            }
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "شاپ",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "طرح کارت، تم میز، قاب آواتار و بیشتر",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
