@@ -77,12 +77,21 @@ fun RoomScreen(
     val roomState by viewModel.roomState.collectAsState()
     val clipboardManager = LocalClipboardManager.current
     val isAiRoom = mode == "AI"
+    // اتاق‌هایی که از صف matchmaking (CASUAL/RANKED واقعی، نه ساخت دستی) اومدن:
+    // سرور خودش وقتی گروه ۴نفره رو تشکیل می‌ده بلافاصله game:start رو هم صدا
+    // می‌زنه (نگاه کن به notifyMatchFormed سمت سرور)، پس اینجا هیچ میزبانی نباید
+    // دستی منتظر بمونه - فقط باید صبر کنیم تا game:started برسه، دقیقاً مثل AI.
+    val isMatchmakingRoom = mode == "MATCHMAKING_CASUAL" || mode == "MATCHMAKING_RANKED"
+    val skipsLobby = isAiRoom || isMatchmakingRoom
 
     var didLeaveExplicitly by remember { mutableStateOf(false) }
     var justCopied by remember { mutableStateOf(false) }
     var didAutoStart by remember { mutableStateOf(false) }
 
     LaunchedEffect(roomId) {
+        // برای اتاق‌های matchmaking، سوکت از قبل (توسط MatchmakingScreen) وارد
+        // این room شده - room:join دوباره فقط خطای ALREADY_IN_ROOM می‌گیره،
+        // پس joinRoom خودش این حالت رو تشخیص می‌ده و کاری نمی‌کنه.
         viewModel.joinRoom(roomId)
     }
 
@@ -99,6 +108,9 @@ fun RoomScreen(
             didAutoStart = true
             viewModel.startGame()
         }
+        // برای isMatchmakingRoom عمداً کاری شبیه بالا انجام نمی‌دیم - شروع بازی
+        // اونجا مسئولیت سروره (نه میزبان)، پس فقط منتظر gameStarted=true می‌مونیم
+        // که در شرط اول همین LaunchedEffect پوشش داده شده.
     }
 
     LaunchedEffect(justCopied) {
@@ -125,10 +137,12 @@ fun RoomScreen(
             .fillMaxSize()
             .background(Brush.verticalGradient(colors = listOf(Dark900, Dark800))),
     ) {
-        if (isAiRoom) {
-            // بازی سریع با ربات: نه کد دعوتی معنی داره (کسی قرار نیست باهاش وارد بشه)
-            // نه صندلی‌ای برای مدیریت دستی هست - فقط یک لودینگ کوتاه تا game:started برسه.
+        if (skipsLobby) {
+            // بازی سریع با ربات یا اتاق حاصل از matchmaking: نه کد دعوتی معنی داره
+            // (کسی قرار نیست باهاش وارد بشه) نه صندلی‌ای برای مدیریت دستی هست -
+            // فقط یک لودینگ کوتاه تا game:started برسه.
             AiRoomLoadingView(
+                isMatchmaking = isMatchmakingRoom,
                 onCancel = {
                     didLeaveExplicitly = true
                     viewModel.leaveRoom()
@@ -202,9 +216,14 @@ fun RoomScreen(
     }
 }
 
-/** حالت انتظار کوتاه «بازی سریع با ربات» - بدون کد دعوت و بدون مدیریت صندلی. */
+/**
+ * حالت انتظار کوتاه بین ساخت/پیدا شدن روم و رسیدن game:started - بدون کد
+ * دعوت و بدون مدیریت صندلی. هم برای «بازی سریع با ربات» (mode=AI) و هم برای
+ * روم‌های حاصل از matchmaking (که سرور خودش همه‌ی ۴ صندلی رو قبلاً پر کرده
+ * و در همون لحظه بازی رو شروع می‌کنه) استفاده می‌شه.
+ */
 @Composable
-private fun AiRoomLoadingView(onCancel: () -> Unit) {
+private fun AiRoomLoadingView(isMatchmaking: Boolean = false, onCancel: () -> Unit) {
     Column(
         modifier = Modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -219,7 +238,11 @@ private fun AiRoomLoadingView(onCancel: () -> Unit) {
                         .background(Brush.linearGradient(colors = listOf(Color(0xFF7C3AED), Color(0xFF5B21B6)))),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(imageVector = Icons.Filled.SmartToy, contentDescription = null, tint = Color.White)
+                    Icon(
+                        imageVector = if (isMatchmaking) Icons.Filled.PersonOutline else Icons.Filled.SmartToy,
+                        contentDescription = null,
+                        tint = Color.White,
+                    )
                 }
             }
         }
@@ -234,7 +257,7 @@ private fun AiRoomLoadingView(onCancel: () -> Unit) {
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "چند لحظه دیگه بازی با ربات‌ها شروع می‌شه",
+            text = if (isMatchmaking) "بازیکنان پیدا شدن، بازی داره شروع می‌شه" else "چند لحظه دیگه بازی با ربات‌ها شروع می‌شه",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

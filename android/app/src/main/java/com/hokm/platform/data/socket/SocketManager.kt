@@ -4,6 +4,8 @@ import android.util.Log
 import com.hokm.platform.BuildConfig
 import com.hokm.platform.domain.GameState
 import com.hokm.platform.domain.MatchResult
+import com.hokm.platform.domain.QueueStatus
+import com.hokm.platform.domain.QueueType
 import com.hokm.platform.domain.RankChange
 import com.hokm.platform.domain.RankTier
 import com.hokm.platform.domain.RoomStateUpdate
@@ -66,9 +68,30 @@ class SocketManager(private val tokenManager: TokenManager) {
     private val _gameState = MutableStateFlow<GameState?>(null)
     val gameState: StateFlow<GameState?> = _gameState.asStateFlow()
 
-    // Game started event
+    // Game started event (رویداد یک‌بارمصرف - برای انیمیشن/ناوبری لحظه‌ای)
     private val _gameStarted = MutableSharedFlow<Boolean>()
     val gameStarted: SharedFlow<Boolean> = _gameStarted.asSharedFlow()
+
+    // همون سیگنال، ولی به‌صورت StateFlow با replay - چون SharedFlow بالا
+    // subscriber ندید رویداد رو گم می‌کنه. برای matchmaking این ریسک واقعیه:
+    // سرور بلافاصله بعد از room:state رویداد game:started رو هم می‌فرسته
+    // (نگاه کن به notifyMatchFormed سمت سرور)، و ممکنه این پیام برسه *قبل*
+    // از این‌که RoomViewModel جدید (که بعد از ناوبری ساخته می‌شه) فرصت
+    // subscribe کردن به گیر بیاره. با collect کردن این StateFlow به‌جای
+    // SharedFlow بالا، RoomViewModel حتی اگه دیر برسه هم مقدار true رو می‌بینه.
+    // بعد از leaveRoom()/disconnect() یا شروع یک room جدید به false ریست می‌شه.
+    private val _gameStartedForCurrentRoom = MutableStateFlow(false)
+    val gameStartedForCurrentRoom: StateFlow<Boolean> = _gameStartedForCurrentRoom.asStateFlow()
+
+    // صف matchmaking - وقتی غیر null باشه یعنی همین الان تو صف این نوعیم.
+    // به‌محض match_found/leave_queue/disconnect دوباره null می‌شه.
+    private val _matchmakingQueue = MutableStateFlow<QueueType?>(null)
+    val matchmakingQueue: StateFlow<QueueType?> = _matchmakingQueue.asStateFlow()
+
+    // یک match پیدا شد (روم واقعی و seat از طریق roomState/gameStarted که
+    // بلافاصله بعد از این هم می‌رسن پر می‌شن - این فقط سیگنال «صف تموم شد»ه).
+    private val _matchmakingMatchFound = MutableSharedFlow<QueueType>()
+    val matchmakingMatchFound: SharedFlow<QueueType> = _matchmakingMatchFound.asSharedFlow()
 
     // Trick resolved (winner determined) - emitted right before the next game:state arrives,
     // so the UI can play a "collect the trick" animation toward the winner's seat first
@@ -120,6 +143,8 @@ class SocketManager(private val tokenManager: TokenManager) {
         _isConnected.value = false
         _roomState.value = null
         _gameState.value = null
+        _matchmakingQueue.value = null
+        _gameStartedForCurrentRoom.value = false
         currentRoomId = null
         currentSeat = -1
     }
@@ -147,6 +172,7 @@ class SocketManager(private val tokenManager: TokenManager) {
         socket?.emit(SocketEvents.ROOM_LEAVE)
         _roomState.value = null
         _gameState.value = null
+        _gameStartedForCurrentRoom.value = false
         currentRoomId = null
         currentSeat = -1
     }
@@ -177,6 +203,67 @@ class SocketManager(private val tokenManager: TokenManager) {
         val data = JSONObject().put("seat", seat)
         difficulty?.let { data.put("difficulty", it) }
         return suspendEmitWithAck(SocketEvents.ROOM_ADD_BOT, data)
+    }
+
+    /**
+     * وارد صف matchmaking (RANKED یا CASUAL) می‌شه. اگه از قبل تو یک room
+     * دیگه باشه سرور خطای ALREADY_IN_ROOM می‌ده (از طریق errors SharedFlow).
+     * @return true اگه واقعاً تازه وارد صف شده، false اگه از قبل تو همین صف بوده (idempotent سمت سرور).
+     */
+    suspend fun joinMatchmakingQueue(queueType: QueueType): Boolean {
+        ensureConnected()
+        val data = JSONObject().put("queueType", queueType.raw)
+        return kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
+            socket?.emit(SocketEvents.MATCHMAKING_JOIN_QUEUE, data, Ack { args ->
+                val response = args.firstOrNull() as? JSONObject
+                val error = response?.optNullableString("error")
+                if (error != null) {
+                    continuation.resumeWith(Result.failure(Exception(error)))
+                } else {
+                    _matchmakingQueue.value = queueType
+                    val alreadyQueued = response?.optBoolean("alreadyQueued", false) ?: false
+                    continuation.resumeWith(Result.success(!alreadyQueued))
+                }
+            }) ?: continuation.resumeWith(Result.failure(Exception("Socket not initialized")))
+        }
+    }
+
+    /**
+     * انصراف از صف matchmaking - کاربر دکمه‌ی «لغو جست‌وجو» رو زده.
+     */
+    fun leaveMatchmakingQueue(queueType: QueueType) {
+        socket?.emit(SocketEvents.MATCHMAKING_LEAVE_QUEUE, JSONObject().put("queueType", queueType.raw))
+        if (_matchmakingQueue.value == queueType) {
+            _matchmakingQueue.value = null
+        }
+    }
+
+    /**
+     * وضعیت لحظه‌ای صف (مدت انتظار، موقعیت تقریبی) - برای نمایش تایمر/اسپینر.
+     * اگه بازیکن الان تو صف نباشه null برمی‌گردونه.
+     */
+    suspend fun fetchQueueStatus(queueType: QueueType): QueueStatus? {
+        val data = JSONObject().put("queueType", queueType.raw)
+        return kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
+            socket?.emit(SocketEvents.MATCHMAKING_STATUS, data, Ack { args ->
+                val response = args.firstOrNull() as? JSONObject
+                val statusObj = response?.optJSONObject("status")
+                if (statusObj == null) {
+                    continuation.resumeWith(Result.success(null))
+                } else {
+                    continuation.resumeWith(
+                        Result.success(
+                            QueueStatus(
+                                queueType = queueType,
+                                waitSeconds = statusObj.optInt("waitSeconds", 0),
+                                position = if (statusObj.isNull("position")) null else statusObj.optInt("position"),
+                                totalQueued = if (statusObj.isNull("totalQueued")) null else statusObj.optInt("totalQueued"),
+                            ),
+                        ),
+                    )
+                }
+            }) ?: continuation.resumeWith(Result.success(null))
+        }
     }
 
     // =========================================================================
@@ -221,9 +308,32 @@ class SocketManager(private val tokenManager: TokenManager) {
             parseRoomState(data)
         }
 
+        s.on(SocketEvents.MATCHMAKING_QUEUED) { args ->
+            val data = args.firstOrNull() as? JSONObject
+            val queueType = QueueType.entries.find { it.raw == data?.optString("queueType") } ?: QueueType.CASUAL
+            Log.d(TAG, "Queued for matchmaking: $queueType")
+            _matchmakingQueue.value = queueType
+        }
+
+        s.on(SocketEvents.MATCHMAKING_LEFT_QUEUE) { args ->
+            Log.d(TAG, "Left matchmaking queue")
+            _matchmakingQueue.value = null
+        }
+
+        s.on(SocketEvents.MATCHMAKING_MATCH_FOUND) { args ->
+            val data = args.firstOrNull() as? JSONObject
+            val queueType = _matchmakingQueue.value ?: QueueType.CASUAL
+            Log.d(TAG, "Matchmaking match found: $queueType")
+            _matchmakingQueue.value = null
+            // خودِ room:state هم بلافاصله بعد از این رویداد از سرور می‌رسه (نگاه کن
+            // به notifyMatchFormed سمت سرور) و توسط لیسنر ROOM_STATE بالا پارس می‌شه.
+            coroutineScopeEmit(_matchmakingMatchFound, queueType)
+        }
+
         s.on(SocketEvents.GAME_STARTED) { args ->
             val data = args.firstOrNull() as? JSONObject
             Log.d(TAG, "Game started: hakemSeat=${data?.optInt("hakemSeat")}")
+            _gameStartedForCurrentRoom.value = true
             coroutineScopeEmit(_gameStarted, true)
         }
 
@@ -342,8 +452,16 @@ class SocketManager(private val tokenManager: TokenManager) {
         try {
             val room = data.optJSONObject("room") ?: return
             val yourSeat = data.optInt("yourSeat", -1)
+            val newRoomId = room.optString("id")
 
-            currentRoomId = room.optString("id")
+            // اگه این room:state مربوط به یک room کاملاً متفاوته (نه reconnect/آپدیت
+            // همون روم قبلی - مثلاً بعد از matchmaking یک match قبلی، صف رفتیم و
+            // یک match جدید پیدا شده)، پرچم gameStarted قبلی دیگه معتبر نیست.
+            if (currentRoomId != null && currentRoomId != newRoomId) {
+                _gameStartedForCurrentRoom.value = false
+            }
+
+            currentRoomId = newRoomId
             currentSeat = yourSeat
 
             val inviteCode = room.optString("inviteCode", "")

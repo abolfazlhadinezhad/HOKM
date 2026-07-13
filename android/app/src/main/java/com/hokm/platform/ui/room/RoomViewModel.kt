@@ -33,7 +33,9 @@ class RoomViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as HokmApp
     private val socketManager = app.container.socketManager
 
-    private val _roomState = MutableStateFlow<RoomState?>(socketManager.roomState.value?.toRoomState())
+    private val _roomState = MutableStateFlow<RoomState?>(
+        socketManager.roomState.value?.toRoomState()?.copy(gameStarted = socketManager.gameStartedForCurrentRoom.value),
+    )
     val roomState: StateFlow<RoomState?> = _roomState
 
     var isLoading by mutableStateOf(false)
@@ -54,8 +56,14 @@ class RoomViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        // از gameStartedForCurrentRoom (StateFlow با replay) استفاده می‌کنیم نه فقط
+        // gameStarted (SharedFlow بدون replay) - چون خصوصاً برای اتاق‌های matchmaking،
+        // سرور ممکنه game:started رو *قبل* از این‌که این ViewModel (که بعد از ناوبری
+        // ساخته می‌شه) فرصت subscribe کردن پیدا کنه بفرسته؛ SharedFlow اون رویداد رو
+        // برای همیشه گم می‌کرد. StateFlow چون مقدار فعلی رو هم فوراً امیت می‌کنه،
+        // این race از بین می‌ره.
         viewModelScope.launch {
-            socketManager.gameStarted.collect { started ->
+            socketManager.gameStartedForCurrentRoom.collect { started ->
                 if (started) {
                     // اگه هنوز room:state ای دریافت نشده (بعیده ولی ممکنه)، یک RoomState خالی
                     // با gameStarted=true می‌سازیم تا این event گم نشه؛ به‌محض رسیدن room:state

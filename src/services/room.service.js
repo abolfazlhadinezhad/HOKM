@@ -1,135 +1,116 @@
-// سرویس مدیریت اتاق (Room) بازی حکم
-// مسئولیت: ساخت اتاق، پیوستن/خروج بازیکن، و شروع بازی وقتی ۴ نفر کامل شدن.
-// state اتاق در Redis نگه‌داری می‌شه (از طریق gameState.repository).
+// سرویس مدیریت room های بازی حکم - ساخت/پیوستن/خروج، جایگزینی با ربات، و
+// شروع بازی. تمام state واقعی روم (لیست seat ها، وضعیت، snapshot بازی) در
+// Redis نگه‌داری می‌شه (از طریق gameState.repository). این فایل فقط منطق
+// روی اون state رو پیاده می‌کنه - هیچ query مستقیم Redis‌ای اینجا نیست.
+//
+// این فایل به دنبال یک اشتباه کپی (محتوای تست جایگزین پیاده‌سازی واقعی شده
+// بود) در فاز ۹ بازسازی شد؛ منطق جایگزینی ربات هنگام غیبت بازیکن (فاز ۸) و
+// محدودیت RANKED روی matchmaking (فاز ۹) هر دو اینجا زندگی می‌کنن.
 
 const { v4: uuidv4 } = require('uuid');
-const {
-  saveRoom,
-  getRoom,
-  getRoomIdByInviteCode,
-  deleteRoom,
-} = require('./gameState.repository');
-const { HokmMatchEngine, PLAYERS_COUNT } = require('../game/hokm');
-const { DIFFICULTIES } = require('../game/hokm/bot');
+const { saveRoom, getRoom, getRoomIdByInviteCode, deleteRoom } = require('./gameState.repository');
+const { HokmMatchEngine, PLAYERS_COUNT, TEAM_OF_SEAT } = require('../game/hokm');
 
+const ROOM_MODES = ['CASUAL', 'AI', 'PRIVATE', 'RANKED'];
+const INVITABLE_MODES = ['CASUAL', 'PRIVATE']; // این حالت‌ها با inviteCode قابل‌پیوستنن
+
+const BOT_DIFFICULTIES = ['EASY', 'MEDIUM', 'HARD'];
 const DEFAULT_BOT_DIFFICULTY = 'MEDIUM';
-const BOT_NAME_PREFIX_FA = 'ربات'; // نام نمایشی ربات‌ها در UI
 
-// فقط این حالت‌ها با ساخت مستقیم room.service.createRoom مجازن. RANKED عمداً
-// اینجا نیست: اتاق‌های RANKED فقط باید از طریق matchmaking.service (جفت‌سازی
-// خودکار بر اساس ELO) ساخته بشن، نه با فراخوانی مستقیم - وگرنه بازیکن‌ها
-// می‌تونن با ساختن دستی یک room با mode=RANKED و دعوت یک حریف ضعیف/دوست خودی
-// امتیاز رتبه رو دستکاری کنن. matchmaking.service از createRoomInternal
-// (پایین‌تر در همین فایل) برای ساخت این اتاق‌ها استفاده می‌کنه.
-const MANUAL_CREATE_MODES = ['CASUAL', 'PRIVATE', 'AI'];
+const INVITE_CODE_LENGTH = 6;
+const INVITE_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // بدون حروف/رقم‌های مشابه (I/1, O/0)
 
-// حالت‌هایی که کد دعوت معنی داره و می‌شه باهاش joinRoomByInviteCode زد.
-// RANKED از این لیست عمداً حذف شده (بالا توضیح داده شد). AI هم چون هیچ صندلی
-// خالی برای دعوت نداره (هر ۳ صندلی دیگه همون لحظه‌ی ساخت با ربات پر می‌شن)
-// عملاً کد دعوتش استفاده‌ای نداره، ولی برای سادگی هنوز تولید می‌شه (بی‌ضرره).
-const INVITABLE_MODES = ['CASUAL', 'PRIVATE', 'AI'];
-
-class RoomError extends Error {
-  constructor(message, statusCode = 400) {
-    super(message);
-    this.name = 'RoomError';
-    this.statusCode = statusCode;
-  }
+function normalizeBotDifficulty(difficulty) {
+  return BOT_DIFFICULTIES.includes(difficulty) ? difficulty : DEFAULT_BOT_DIFFICULTY;
 }
 
 function generateInviteCode() {
-  // کد ۶ کاراکتری خوانا (بدون کاراکترهای مشابه مثل 0/O یا 1/I)
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let code = '';
-  for (let i = 0; i < 6; i += 1) {
-    code += alphabet[Math.floor(Math.random() * alphabet.length)];
+  for (let i = 0; i < INVITE_CODE_LENGTH; i += 1) {
+    code += INVITE_CODE_ALPHABET[Math.floor(Math.random() * INVITE_CODE_ALPHABET.length)];
   }
   return code;
 }
 
+function makeEmptySeat(seat) {
+  return {
+    seat,
+    userId: null,
+    displayName: null,
+    isBot: false,
+    botDifficulty: null,
+  };
+}
+
+function botUserId() {
+  return `bot:${uuidv4()}`;
+}
+
 /**
- * سطح ربات ورودی رو اعتبارسنجی می‌کنه؛ اگه نامعتبر/خالی بود، سطح پیش‌فرض رو برمی‌گردونه.
+ * یک room جدید با ساختار پایه می‌سازه؛ همه‌ی seat ها خالی می‌مونن (پر شدنشون
+ * وظیفه‌ی createRoom/createRoomInternal هست).
  */
-function normalizeBotDifficulty(difficulty) {
-  if (DIFFICULTIES.includes(difficulty)) {
-    return difficulty;
+function buildBaseRoom({ mode, inviteCode }) {
+  const seats = [];
+  for (let seat = 0; seat < PLAYERS_COUNT; seat += 1) {
+    seats.push(makeEmptySeat(seat));
   }
-  return DEFAULT_BOT_DIFFICULTY;
+
+  return {
+    id: uuidv4(),
+    mode,
+    inviteCode: inviteCode || null,
+    status: 'WAITING',
+    seats,
+    game: null,
+    createdAt: new Date().toISOString(),
+  };
 }
 
-/**
- * یک seat خالی رو با ربات پر می‌کنه (in-place). userId یک شناسه‌ی مصنوعی
- * `bot:<uuid>` می‌گیره تا در سیستم‌های دیگه (مثل seats.find) هم مثل یک
- * بازیکن معمولی قابل شناسایی باشه، ولی با پیشوند bot: قابل تشخیصه.
- */
-function fillSeatWithBot(seat, difficulty) {
-  const botId = `bot:${uuidv4()}`;
-  seat.userId = botId;
-  seat.displayName = `${BOT_NAME_PREFIX_FA} (${difficulty})`;
-  seat.isBot = true;
-  seat.botDifficulty = difficulty;
-  return seat;
-}
+// ----------------------------------------------------------------------------
+// ساخت room
+// ----------------------------------------------------------------------------
 
 /**
- * آیا این userId مربوط به یک ربات است؟
- */
-function isBotUserId(userId) {
-  return typeof userId === 'string' && userId.startsWith('bot:');
-}
-
-/**
- * هسته‌ی مشترک ساخت room - هم createRoom (ساخت دستی توسط کاربر) و هم
- * matchmaking.service (ساخت خودکار بعد از جفت شدن صف) از این استفاده می‌کنن.
- * برخلاف createRoom عمومی، این تابع mode رو اعتبارسنجی نمی‌کنه (چون matchmaking
- * از داخل خودش با mode='RANKED' صداش می‌زنه) و seat ها رو از روی یک لیست
- * seatAssignments از پیش آماده پر می‌کنه (نه فقط seat صفر).
+ * ساخت room توسط یک کاربر واقعی (از طریق room:create). فقط برای حالت‌هایی که
+ * کاربر مستقیماً مجاز به ساختنشونه - RANKED از این مسیر رد می‌شه چون فقط
+ * matchmaking اجازه‌ی تشکیل room رنک رو داره (createRoomInternal).
  *
  * @param {object} params
- * @param {'CASUAL'|'RANKED'|'PRIVATE'|'AI'} params.mode
- * @param {Array<{userId:string, displayName?:string}>} [params.seatAssignments] - اگه داده بشه،
- *   seat های ۰..n-1 به‌ترتیب با این کاربران پر می‌شن (برای matchmaking که همه‌ی ۴ نفر رو یک‌جا داره).
- *   اگه داده نشه، فقط seat صفر با creatorUserId پر می‌شه (رفتار قبلی).
- * @param {string} [params.creatorUserId]
+ * @param {string} params.creatorUserId
  * @param {string} [params.creatorDisplayName]
- * @param {string} [params.botDifficulty]
+ * @param {'CASUAL'|'AI'|'PRIVATE'} [params.mode='CASUAL']
+ * @param {'EASY'|'MEDIUM'|'HARD'} [params.botDifficulty] - فقط برای mode='AI'
  */
-async function createRoomInternal({
-  mode,
-  seatAssignments,
-  creatorUserId,
-  creatorDisplayName,
-  botDifficulty,
-}) {
-  const room = {
-    id: uuidv4(),
-    // فقط حالت‌های قابل‌دعوت کد می‌گیرن؛ برای بقیه (مثلاً RANKED) عمداً null
-    // می‌مونه تا joinRoomByInviteCode/generateInviteCode برای این اتاق‌ها بی‌اثر باشه.
-    inviteCode: INVITABLE_MODES.includes(mode) ? generateInviteCode() : null,
-    mode,
-    status: 'WAITING', // WAITING -> IN_PROGRESS -> FINISHED
-    createdAt: new Date().toISOString(),
-    seats: [0, 1, 2, 3].map((seat) => ({ seat, userId: null, displayName: null, isBot: false, botDifficulty: null })),
-    game: null, // snapshot موتور بازی، بعد از start پر می‌شه
-  };
-
-  if (Array.isArray(seatAssignments)) {
-    seatAssignments.forEach((assignment, index) => {
-      if (!assignment || index > 3) return;
-      room.seats[index].userId = assignment.userId;
-      room.seats[index].displayName = assignment.displayName || null;
-    });
-  } else {
-    room.seats[0].userId = creatorUserId;
-    room.seats[0].displayName = creatorDisplayName || null;
+async function createRoom({ creatorUserId, creatorDisplayName, mode = 'CASUAL', botDifficulty }) {
+  if (mode === 'RANKED') {
+    throw new Error('room های RANKED فقط از طریق matchmaking ساخته می‌شن');
   }
+  if (!ROOM_MODES.includes(mode)) {
+    throw new Error(`mode «${mode}» نامعتبره`);
+  }
+
+  const inviteCode = INVITABLE_MODES.includes(mode) ? generateInviteCode() : null;
+  const room = buildBaseRoom({ mode, inviteCode });
+
+  room.seats[0] = {
+    seat: 0,
+    userId: creatorUserId,
+    displayName: creatorDisplayName || null,
+    isBot: false,
+    botDifficulty: null,
+  };
 
   if (mode === 'AI') {
     const difficulty = normalizeBotDifficulty(botDifficulty);
-    for (const seat of room.seats) {
-      if (seat.userId === null) {
-        fillSeatWithBot(seat, difficulty);
-      }
+    for (let seat = 1; seat < PLAYERS_COUNT; seat += 1) {
+      room.seats[seat] = {
+        seat,
+        userId: botUserId(),
+        displayName: null,
+        isBot: true,
+        botDifficulty: difficulty,
+      };
     }
   }
 
@@ -138,234 +119,277 @@ async function createRoomInternal({
 }
 
 /**
- * ساخت یک اتاق جدید توسط یک کاربر (از طریق room:create). سازنده به‌صورت
- * خودکار روی seat صفر می‌شینه. اگه mode برابر 'AI' باشه، بلافاصله ۳ صندلی
- * باقیمانده با ربات پر می‌شن (حالت تک‌نفره در برابر ۳ ربات).
- *
- * mode='RANKED' اینجا عمداً رد می‌شه (RoomError) - بازی رنک فقط از طریق
- * matchmaking.service.joinQueue قابل‌دسترسیه، نه با ساخت مستقیم room. این
- * جلوی دستکاری امتیاز (دعوت مستقیم یک حریف دلخواه به بازی رنک) رو می‌گیره.
+ * ساخت room با seat های از پیش تعیین‌شده - مسیر داخلی matchmaking.service
+ * (هم برای CASUAL و هم RANKED). برخلاف createRoom، اینجا محدودیتی روی mode
+ * وجود نداره (matchmaking خودش تصمیم می‌گیره).
  *
  * @param {object} params
- * @param {string} params.creatorUserId
- * @param {string} [params.creatorDisplayName]
- * @param {'CASUAL'|'PRIVATE'|'AI'} [params.mode]
- * @param {'EASY'|'MEDIUM'|'HARD'} [params.botDifficulty] - فقط برای mode='AI'
+ * @param {'CASUAL'|'RANKED'} params.mode
+ * @param {Array<{userId: string, displayName?: string}>} params.seatAssignments - دقیقاً ۴ عضو
  */
-async function createRoom({ creatorUserId, creatorDisplayName, mode = 'CASUAL', botDifficulty }) {
-  if (!creatorUserId) {
-    throw new RoomError('creatorUserId الزامیه');
+async function createRoomInternal({ mode, seatAssignments }) {
+  if (!Array.isArray(seatAssignments) || seatAssignments.length !== PLAYERS_COUNT) {
+    throw new Error(`seatAssignments باید دقیقاً ${PLAYERS_COUNT} عضو داشته باشه`);
   }
 
-  if (!MANUAL_CREATE_MODES.includes(mode)) {
-    throw new RoomError(
-      mode === 'RANKED'
-        ? 'اتاق رنک نمی‌شه مستقیم ساخت - از صف matchmaking استفاده کن'
-        : `mode نامعتبره: ${mode}`,
-    );
-  }
+  // RANKED هیچ‌وقت inviteCode نداره (نمی‌شه با کد بهش پیوست)؛ CASUAL ساخته‌شده
+  // توسط matchmaking هم مثل CASUAL دستی یک کد واقعی می‌گیره تا اگه یکی از
+  // بازیکن‌ها قطع و بعداً بخواد دستی برگرده/بقیه رو دعوت کنه، قابل‌استفاده باشه.
+  const inviteCode = mode === 'RANKED' ? null : generateInviteCode();
+  const room = buildBaseRoom({ mode, inviteCode });
 
-  return createRoomInternal({ mode, creatorUserId, creatorDisplayName, botDifficulty });
-}
+  seatAssignments.forEach((assignment, index) => {
+    room.seats[index] = {
+      seat: index,
+      userId: assignment.userId,
+      displayName: assignment.displayName || null,
+      isBot: false,
+      botDifficulty: null,
+    };
+  });
 
-async function requireRoom(roomId) {
-  const room = await getRoom(roomId);
-  if (!room) {
-    throw new RoomError('اتاق پیدا نشد', 404);
-  }
+  await saveRoom(room);
   return room;
 }
 
+// ----------------------------------------------------------------------------
+// پیوستن / خروج
+// ----------------------------------------------------------------------------
+
 /**
- * پیوستن یک بازیکن به اولین seat خالی اتاق
+ * پیوستن مستقیم با roomId (مثلاً از طریق لینک/دعوت داخل اپ). فقط وقتی room
+ * هنوز WAITING باشه و seat خالی داشته باشه مجازه.
  */
 async function joinRoom({ roomId, userId, displayName }) {
-  const room = await requireRoom(roomId);
-
+  const room = await getRoom(roomId);
+  if (!room) {
+    throw new Error('room پیدا نشد');
+  }
   if (room.status !== 'WAITING') {
-    throw new RoomError('این اتاق دیگه پذیرای بازیکن جدید نیست');
+    throw new Error('این room دیگه قابل‌پیوستن نیست');
   }
 
   const alreadySeated = room.seats.find((s) => s.userId === userId);
-  if (alreadySeated) {
-    return room; // idempotent - قبلاً نشسته
-  }
+  if (alreadySeated) return room; // idempotent - از قبل تو همین روم بوده
 
-  const emptySeat = room.seats.find((s) => s.userId === null && !s.isBot);
+  const emptySeat = room.seats.find((s) => s.userId === null);
   if (!emptySeat) {
-    throw new RoomError('اتاق پره', 409);
+    throw new Error('room پره');
   }
 
   emptySeat.userId = userId;
   emptySeat.displayName = displayName || null;
+  emptySeat.isBot = false;
+  emptySeat.botDifficulty = null;
 
   await saveRoom(room);
   return room;
 }
 
 /**
- * پیوستن با کد دعوت (برای اتاق‌های CASUAL/PRIVATE/AI). اتاق‌های RANKED از
- * ابتدا inviteCode ندارن (createRoomInternal)، ولی این چک صریح یک لایه‌ی
- * دفاعی اضافه‌ست در برابر هر مسیر دیگه‌ای که ممکنه یک کد نامعتبر رو resolve کنه.
+ * پیوستن با inviteCode - فقط برای mode های INVITABLE_MODES (CASUAL/PRIVATE).
+ * RANKED (که اصلاً inviteCode نداره) و هر room دیگه‌ای که قابل‌دعوت نیست، رد می‌شه.
  */
 async function joinRoomByInviteCode({ inviteCode, userId, displayName }) {
   const roomId = await getRoomIdByInviteCode(inviteCode);
   if (!roomId) {
-    throw new RoomError('کد دعوت نامعتبره یا منقضی شده', 404);
+    throw new Error('کد دعوت نامعتبره');
   }
 
   const room = await getRoom(roomId);
-  if (room && !INVITABLE_MODES.includes(room.mode)) {
-    throw new RoomError('این نوع اتاق با کد دعوت قابل‌پیوستن نیست', 400);
+  if (!room || !INVITABLE_MODES.includes(room.mode)) {
+    throw new Error('این room با کد دعوت قابل‌پیوستن نیست');
   }
 
-  return joinRoom({ roomId, userId, displayName });
+  return joinRoom({ roomId: room.id, userId, displayName });
 }
 
 /**
- * خروج بازیکن از اتاق. اگه اتاق خالی از انسان بشه (فقط ربات یا کاملاً خالی مونده باشه)، حذف می‌شه.
+ * خروج آگاهانه‌ی بازیکن از یک room که هنوز شروع نشده (WAITING). خروج از یک
+ * بازی در حال اجرا از مسیر جدا (handlePlayerAbsence در socketHandler) میره،
+ * چون اونجا باید یا جایگزین ربات بشه یا (RANKED) بازی فوری تموم بشه.
  */
 async function leaveRoom({ roomId, userId }) {
-  const room = await requireRoom(roomId);
+  const room = await getRoom(roomId);
+  if (!room) return null;
 
   const seat = room.seats.find((s) => s.userId === userId);
-  if (!seat) {
-    throw new RoomError('این بازیکن تو این اتاق نیست', 404);
-  }
+  if (!seat) return room;
 
-  seat.userId = null;
-  seat.displayName = null;
-  seat.isBot = false;
-  seat.botDifficulty = null;
+  const wasHost = seat.seat === 0;
 
-  const hasAnyHuman = room.seats.some((s) => s.userId !== null && !s.isBot);
-  if (!hasAnyHuman) {
+  Object.assign(seat, makeEmptySeat(seat.seat));
+
+  const anyoneLeft = room.seats.some((s) => s.userId !== null);
+  if (!anyoneLeft) {
     await deleteRoom(room.id, room.inviteCode);
     return null;
   }
 
+  // اگه میزبان (seat 0) خارج شد و هنوز آدم دیگه‌ای مونده، میزبانی به اولین
+  // seat پرشده‌ی بعدی منتقل می‌شه - وگرنه هیچ‌کس اجازه‌ی شروع بازی/اضافه‌کردن
+  // ربات رو نداره.
+  if (wasHost) {
+    const nextHost = room.seats.find((s) => s.userId !== null);
+    if (nextHost && nextHost.seat !== 0) {
+      const seat0 = room.seats[0];
+      const seatN = room.seats[nextHost.seat];
+      room.seats[0] = { ...seatN, seat: 0 };
+      room.seats[nextHost.seat] = { ...seat0, seat: nextHost.seat };
+    }
+  }
+
   await saveRoom(room);
   return room;
 }
 
+// ----------------------------------------------------------------------------
+// ربات‌ها
+// ----------------------------------------------------------------------------
+
 /**
- * جایگزین کردن یک seat خالی خاص با ربات (مثلاً وقتی میزبان دستی درخواست
- * پرکردن یک صندلی خالی رو با ربات می‌ده، قبل از شروع بازی).
- *
- * @param {object} params
- * @param {string} params.roomId
- * @param {number} params.seat - شماره‌ی صندلی (۰ تا ۳)
- * @param {'EASY'|'MEDIUM'|'HARD'} [params.difficulty]
+ * میزبان یک seat خالی رو قبل از شروع بازی با ربات پر می‌کنه (room:add_bot).
  */
 async function addBotToSeat({ roomId, seat, difficulty }) {
-  const room = await requireRoom(roomId);
-
-  if (room.status !== 'WAITING') {
-    throw new RoomError('فقط قبل از شروع بازی می‌شه ربات اضافه کرد');
-  }
-
-  const targetSeat = room.seats.find((s) => s.seat === seat);
-  if (!targetSeat) {
-    throw new RoomError('صندلی نامعتبره', 404);
-  }
-  if (targetSeat.userId !== null) {
-    throw new RoomError('این صندلی قبلاً پر شده', 409);
-  }
-
-  fillSeatWithBot(targetSeat, normalizeBotDifficulty(difficulty));
-
-  await saveRoom(room);
-  return room;
-}
-
-/**
- * جایگزین کردن seat یک بازیکن غایب (که مدت طولانی قطع بوده) با ربات، در وسط
- * یک بازی در حال اجرا (status IN_PROGRESS). بر خلاف addBotToSeat، این تابع
- * برای بعد از شروع بازی طراحی شده و userId قبلی رو overwrite می‌کنه (بازیکن
- * غایب اگه برگرده دیگه seat قبلی‌اش رو نداره - چون جاش گرفته شده).
- *
- * @param {object} params
- * @param {string} params.roomId
- * @param {number} params.seat
- * @param {'EASY'|'MEDIUM'|'HARD'} [params.difficulty]
- * @returns {Promise<object|null>} room به‌روزشده، یا null اگه seat دیگه نیاز به جایگزینی نداشت
- */
-async function replaceAbsentPlayerWithBot({ roomId, seat, difficulty }) {
   const room = await getRoom(roomId);
   if (!room) {
-    return null; // اتاق ممکنه قبلاً حذف شده باشه
+    throw new Error('room پیدا نشد');
+  }
+  if (room.status !== 'WAITING') {
+    throw new Error('فقط قبل از شروع بازی می‌شه ربات اضافه کرد');
   }
 
-  const targetSeat = room.seats.find((s) => s.seat === seat);
-  if (!targetSeat || targetSeat.isBot) {
-    return null; // یا صندلی پیدا نشد، یا از قبل ربات بوده (کاری لازم نیست)
+  const target = room.seats.find((s) => s.seat === seat);
+  if (!target) {
+    throw new Error('شماره‌ی seat نامعتبره');
+  }
+  if (target.userId !== null) {
+    throw new Error('این seat قبلاً پر شده');
   }
 
-  fillSeatWithBot(targetSeat, normalizeBotDifficulty(difficulty));
+  target.userId = botUserId();
+  target.displayName = null;
+  target.isBot = true;
+  target.botDifficulty = normalizeBotDifficulty(difficulty);
 
   await saveRoom(room);
   return room;
 }
 
 /**
- * آیا الان هر ۴ صندلی این روم با ربات پر شده (هیچ انسانی نمونده)؟
- * برای جلوگیری از اجرای بی‌پایان یک بازی ربات-به-ربات روی سرور بعد از اینکه
- * همه‌ی انسان‌ها (یکی‌یکی، از طریق ترک اتاق یا قطعی طولانی) خارج شدن.
+ * seat یک بازیکن غایب (که دیگه در room نیست) رو با ربات جایگزین می‌کنه.
+ * فقط برای بازی‌های IN_PROGRESS استفاده می‌شه (توسط handlePlayerAbsence در
+ * socketHandler.js). اگه seat از قبل ربات بوده یا room پیدا نشه، کاری نمی‌کنه
+ * (null برمی‌گردونه) تا caller بدونه که broadcast اضافه‌ای لازم نیست.
  */
-function isRoomAllBots(room) {
-  return room.seats.every((s) => s.isBot === true);
+async function replaceAbsentPlayerWithBot({ roomId, seat, difficulty = DEFAULT_BOT_DIFFICULTY }) {
+  const room = await getRoom(roomId);
+  if (!room) return null;
+
+  const target = room.seats.find((s) => s.seat === seat);
+  if (!target || target.isBot) return null;
+
+  target.userId = botUserId();
+  target.isBot = true;
+  target.botDifficulty = normalizeBotDifficulty(difficulty);
+  // displayName بازیکن قبلی رو نگه می‌داریم تا کلاینت‌ها بتونن مثلاً «علی (ربات
+  // جایگزین)» نشون بدن؛ این تفاوتش با addBotToSeat هست که از اول خالی می‌ذاره.
+
+  await saveRoom(room);
+  return room;
 }
 
 /**
- * شروع بازی وقتی هر ۴ seat پر شده باشه. یک HokmMatchEngine جدید می‌سازه
- * (که خودش یک دور/HokmRoundEngine داخلی داره)، فاز تعیین حاکم دور اول رو
- * اجرا می‌کنه، و snapshot رو در room ذخیره می‌کنه.
+ * آیا دیگه هیچ بازیکن انسانی‌ای تو این room نمونده (همه‌ی seat ها ربات شدن).
+ */
+function isRoomAllBots(room) {
+  return room.seats.every((s) => s.isBot);
+}
+
+/**
+ * آیا در صورت غیبت یک بازیکن در این room، باید صندلیش با ربات پر بشه.
+ * CASUAL/AI/PRIVATE → بله (بازی باید ادامه پیدا کنه). RANKED → نه (بازی
+ * فوری با باخت تیم غایب تموم می‌شه - رجوع کن به abandonRankedRoom).
+ */
+function shouldReplaceWithBotOnAbsence(room) {
+  return room.mode !== 'RANKED';
+}
+
+// ----------------------------------------------------------------------------
+// رها شدن بازی RANKED (بدون جایگزینی ربات)
+// ----------------------------------------------------------------------------
+
+/**
+ * وقتی یک بازیکن در یک بازی RANKED در حال اجرا غایب می‌شه (قطع اتصال طولانی
+ * یا room:leave آگاهانه)، هیچ رباتی جایگزینش نمی‌شه - بازی فوری تموم می‌شه و
+ * تیم مقابلِ بازیکن غایب برنده اعلام می‌شه. seat 0/2 = تیم 0، seat 1/3 = تیم 1
+ * (طبق TEAM_OF_SEAT در game/hokm/constants.js).
+ *
+ * @returns {Promise<{room: object, winningTeam: number}|null>} - null اگه
+ *   room پیدا نشه یا از قبل FINISHED باشه (کاری برای انجام نیست).
+ */
+async function abandonRankedRoom({ roomId, absentSeat }) {
+  const room = await getRoom(roomId);
+  if (!room) return null;
+  if (room.status === 'FINISHED') return null;
+
+  const absentTeam = TEAM_OF_SEAT[absentSeat];
+  const winningTeam = absentTeam === 0 ? 1 : 0;
+
+  room.status = 'FINISHED';
+  await saveRoom(room);
+
+  return { room, winningTeam };
+}
+
+// ----------------------------------------------------------------------------
+// شروع بازی
+// ----------------------------------------------------------------------------
+
+/**
+ * بازی رو برای یک room شروع می‌کنه: باید هر ۴ seat پر باشه (انسان یا ربات).
+ * یک HokmMatchEngine جدید می‌سازه، پخش تکی اولیه (تعیین حاکم) رو اجرا می‌کنه
+ * و room.status رو IN_PROGRESS می‌کنه.
+ *
+ * @returns {Promise<{room: object, hakemSeat: number, revealSequence: Array}>}
  */
 async function startGame({ roomId }) {
-  const room = await requireRoom(roomId);
-
-  if (room.status !== 'WAITING') {
-    throw new RoomError('این اتاق قبلاً شروع شده یا تموم شده');
+  const room = await getRoom(roomId);
+  if (!room) {
+    throw new Error('room پیدا نشد');
   }
 
-  const filledSeats = room.seats.filter((s) => s.userId !== null || s.isBot);
-  if (filledSeats.length !== PLAYERS_COUNT) {
-    throw new RoomError(`برای شروع بازی باید هر ${PLAYERS_COUNT} صندلی پر باشه`);
+  const allSeatsFilled = room.seats.every((s) => s.userId !== null);
+  if (!allSeatsFilled) {
+    throw new Error('برای شروع بازی باید همه‌ی seat ها پر باشه');
   }
 
-  const engine = new HokmMatchEngine();
+  const engine = new HokmMatchEngine({ startSeat: 0 });
   const { hakemSeat, revealSequence } = engine.dealForHakem();
 
   room.status = 'IN_PROGRESS';
   room.game = engine.toJSON();
-  // revealSequence رو جدا از snapshot موتور نگه می‌داریم چون فقط برای منطق
-  // انتخاب خال حکم توسط ربات لازمه (botRunner.js) و بخشی از state رسمی
-  // موتور بازی نیست؛ تا وقتی حکم انتخاب نشده معتبره.
-  room.game.lastRevealSequence = revealSequence;
-  // زمان شروع match - برای محاسبه‌ی durationSeconds موقع ثبت نتیجه‌ی رنک (فاز ۹)
   room.game.startedAt = new Date().toISOString();
+  room.game.lastRevealSequence = revealSequence;
 
   await saveRoom(room);
-
   return { room, hakemSeat, revealSequence };
 }
 
 module.exports = {
-  RoomError,
-  generateInviteCode,
+  ROOM_MODES,
+  INVITABLE_MODES,
+  BOT_DIFFICULTIES,
+  DEFAULT_BOT_DIFFICULTY,
   createRoom,
   createRoomInternal,
-  requireRoom,
   joinRoom,
   joinRoomByInviteCode,
   leaveRoom,
-  startGame,
   addBotToSeat,
   replaceAbsentPlayerWithBot,
-  isBotUserId,
   isRoomAllBots,
-  normalizeBotDifficulty,
-  DEFAULT_BOT_DIFFICULTY,
-  MANUAL_CREATE_MODES,
-  INVITABLE_MODES,
+  shouldReplaceWithBotOnAbsence,
+  abandonRankedRoom,
+  startGame,
 };

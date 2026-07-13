@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.hokm.platform.domain.QueueType
 import com.hokm.platform.domain.RankSummary
 import com.hokm.platform.ui.theme.Blue500
 import com.hokm.platform.ui.theme.Blue700
@@ -62,6 +63,7 @@ import com.hokm.platform.ui.theme.Green500
 @Composable
 fun MenuScreen(
     onNavigateToRoom: (String, String) -> Unit,
+    onNavigateToMatchmaking: (QueueType) -> Unit,
     onNavigateToRank: () -> Unit,
     onLogout: () -> Unit,
     viewModel: MenuViewModel = viewModel(),
@@ -130,17 +132,22 @@ fun MenuScreen(
 
             PlayRankedCard(
                 enabled = !viewModel.isLoading,
-                onClick = {
-                    viewModel.createRoom(mode = "RANKED") { roomId -> onNavigateToRoom(roomId, "RANKED") }
-                },
+                onClick = { onNavigateToMatchmaking(QueueType.RANKED) },
             )
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            CreateRoomCard(
+            PlayCasualCard(
+                enabled = !viewModel.isLoading,
+                onClick = { onNavigateToMatchmaking(QueueType.CASUAL) },
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            CreatePrivateRoomCard(
                 enabled = !viewModel.isLoading,
                 onClick = {
-                    viewModel.createRoom(mode = "CASUAL") { roomId -> onNavigateToRoom(roomId, "CASUAL") }
+                    viewModel.createRoom(mode = "PRIVATE") { roomId -> onNavigateToRoom(roomId, "PRIVATE") }
                 },
             )
 
@@ -162,7 +169,7 @@ fun MenuScreen(
                 onInviteCodeChange = { inviteCode = it.uppercase() },
                 enabled = !viewModel.isLoading,
                 onJoin = {
-                    viewModel.joinRoom(inviteCode) { roomId -> onNavigateToRoom(roomId, "CASUAL") }
+                    viewModel.joinRoom(inviteCode) { roomId -> onNavigateToRoom(roomId, "PRIVATE") }
                 },
             )
 
@@ -386,8 +393,9 @@ private fun UserGreetingCard(
     }
 }
 
+/** پیوستن به صف matchmaking واقعی CASUAL - سرور خودش با ۳ بازیکن دیگه جفتش می‌کنه. */
 @Composable
-private fun CreateRoomCard(enabled: Boolean, onClick: () -> Unit) {
+private fun PlayCasualCard(enabled: Boolean, onClick: () -> Unit) {
     Card(
         onClick = onClick,
         enabled = enabled,
@@ -411,28 +419,70 @@ private fun CreateRoomCard(enabled: Boolean, onClick: () -> Unit) {
                     .background(Color.White.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(imageVector = Icons.Filled.Add, contentDescription = null, tint = Color.White)
+                Icon(imageVector = Icons.Filled.Groups, contentDescription = null, tint = Color.White)
             }
             Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "ساخت اتاق جدید",
+                    text = "بازی کژوال",
                     style = MaterialTheme.typography.titleLarge,
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = "یه میز جدید بساز و دوستاتو دعوت کن",
+                    text = "سریع با ۳ بازیکن دیگه جفت شو - بدون تاثیر روی امتیاز",
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.85f),
                 )
             }
-            Icon(imageVector = Icons.Filled.Groups, contentDescription = null, tint = Color.White.copy(alpha = 0.9f))
         }
     }
 }
 
-/** ساخت یک اتاق RANKED - نتیجه‌ی این بازی روی ELO و لیگ فصل جاری اثر می‌ذاره. */
+/** ساخت یک اتاق خصوصی (PRIVATE) با کد دعوت - برای بازی با دوستان مشخص. */
+@Composable
+private fun CreatePrivateRoomCard(enabled: Boolean, onClick: () -> Unit) {
+    Card(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.05f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 16.dp, horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White.copy(alpha = 0.08f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(imageVector = Icons.Filled.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onBackground)
+            }
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "ساخت اتاق خصوصی",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "یه میز جدید بساز و با کد دعوت دوستاتو بیار",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/** پیوستن به صف matchmaking واقعی RANKED - نتیجه‌ی این بازی روی ELO و لیگ فصل جاری اثر می‌ذاره. */
 @Composable
 private fun PlayRankedCard(enabled: Boolean, onClick: () -> Unit) {
     Card(

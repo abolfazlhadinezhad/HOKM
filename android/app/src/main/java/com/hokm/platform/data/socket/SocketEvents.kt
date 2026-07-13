@@ -10,6 +10,9 @@ object SocketEvents {
     const val GAME_START = "game:start"
     const val GAME_CHOOSE_HOKM = "game:choose_hokm"
     const val GAME_PLAY_CARD = "game:play_card"
+    const val MATCHMAKING_JOIN_QUEUE = "matchmaking:join_queue"
+    const val MATCHMAKING_LEAVE_QUEUE = "matchmaking:leave_queue"
+    const val MATCHMAKING_STATUS = "matchmaking:status"
 
     // Server → Client
     const val ROOM_STATE = "room:state"
@@ -21,6 +24,9 @@ object SocketEvents {
     const val GAME_ROUND_OVER = "game:round_over"
     const val GAME_MATCH_OVER = "game:match_over"
     const val ROOM_CLOSED = "room:closed"
+    const val MATCHMAKING_QUEUED = "matchmaking:queued"
+    const val MATCHMAKING_LEFT_QUEUE = "matchmaking:left_queue"
+    const val MATCHMAKING_MATCH_FOUND = "matchmaking:match_found"
     const val ERROR = "error"
 
     // Connection

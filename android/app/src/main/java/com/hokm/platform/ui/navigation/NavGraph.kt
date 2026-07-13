@@ -13,9 +13,11 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.hokm.platform.HokmApp
+import com.hokm.platform.domain.QueueType
 import com.hokm.platform.ui.game.GameScreen
 import com.hokm.platform.ui.login.LoginScreen
 import com.hokm.platform.ui.login.OtpScreen
+import com.hokm.platform.ui.matchmaking.MatchmakingScreen
 import com.hokm.platform.ui.menu.MenuScreen
 import com.hokm.platform.ui.rank.RankScreen
 import com.hokm.platform.ui.room.RoomScreen
@@ -27,12 +29,15 @@ object Routes {
     const val ROOM = "room/{roomId}?mode={mode}"
     const val GAME = "game/{roomId}"
     const val RANK = "rank"
+    const val MATCHMAKING = "matchmaking/{queueType}"
 
     fun otp(phoneNumber: String) = "otp/$phoneNumber"
-    // mode مثلاً "AI" یا "CASUAL" - برای این‌که RoomScreen بدونه آیا اتاق سریع در برابر
-    // ربات‌هاست (که باید اتاق انتظار/کد دعوت رو نشون نده و مستقیم بره تو بازی) یا نه.
+    // mode مثلاً "AI"، "CASUAL"، "MATCHMAKING_CASUAL" یا "MATCHMAKING_RANKED" - برای
+    // این‌که RoomScreen بدونه آیا اتاق سریع در برابر ربات‌ها یا حاصل صف matchmaking
+    // هست (که باید اتاق انتظار/کد دعوت رو نشون نده و مستقیم بره تو بازی) یا نه.
     fun room(roomId: String, mode: String = "CASUAL") = "room/$roomId?mode=$mode"
     fun game(roomId: String) = "game/$roomId"
+    fun matchmaking(queueType: QueueType) = "matchmaking/${queueType.raw}"
 }
 
 @Composable
@@ -89,6 +94,9 @@ fun HokmNavGraph() {
                 onNavigateToRoom = { roomId, mode ->
                     navController.navigate(Routes.room(roomId, mode))
                 },
+                onNavigateToMatchmaking = { queueType ->
+                    navController.navigate(Routes.matchmaking(queueType))
+                },
                 onNavigateToRank = {
                     navController.navigate(Routes.RANK)
                 },
@@ -103,6 +111,28 @@ fun HokmNavGraph() {
         composable(Routes.RANK) {
             RankScreen(
                 onBack = { navController.popBackStack() },
+            )
+        }
+
+        composable(
+            route = Routes.MATCHMAKING,
+            arguments = listOf(navArgument("queueType") { type = NavType.StringType }),
+        ) { backStackEntry ->
+            val queueTypeRaw = backStackEntry.arguments?.getString("queueType") ?: QueueType.CASUAL.raw
+            val queueType = QueueType.entries.find { it.raw == queueTypeRaw } ?: QueueType.CASUAL
+            val roomMode = if (queueType == QueueType.RANKED) "MATCHMAKING_RANKED" else "MATCHMAKING_CASUAL"
+            MatchmakingScreen(
+                queueType = queueType,
+                onMatchFound = { roomId ->
+                    // MATCHMAKING رو از پشته حذف می‌کنیم - با دکمه‌ی Back از RoomScreen
+                    // نباید کاربر به صفحه‌ی جست‌وجوی «مرده» برگرده.
+                    navController.navigate(Routes.room(roomId, roomMode)) {
+                        popUpTo(Routes.MATCHMAKING) { inclusive = true }
+                    }
+                },
+                onCancel = {
+                    navController.popBackStack()
+                },
             )
         }
 
