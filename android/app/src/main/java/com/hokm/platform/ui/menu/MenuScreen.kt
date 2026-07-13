@@ -60,7 +60,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hokm.platform.domain.QueueType
 import com.hokm.platform.domain.RankSummary
@@ -93,7 +92,7 @@ fun MenuScreen(
 
     // موجودی رو هر بار که منو دوباره resume می‌شه (مثلاً برگشت از شاپ/کیف‌پول بعد از
     // خرید یا claim جایزه‌ی روزانه) تازه کن، نه فقط یک‌بار موقع ورود اول به منو.
-    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val latestViewModel by rememberUpdatedState(viewModel)
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
