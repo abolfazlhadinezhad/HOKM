@@ -9,6 +9,7 @@ const roomManager = require('./roomManager');
 const { scheduleBotTurnsIfNeeded } = require('./botRunner');
 const rankService = require('../services/rank.service');
 const matchmakingService = require('../services/matchmaking.service');
+const matchRewardService = require('../services/matchReward.service');
 
 const RECONNECT_TIMEOUT_MS = 60 * 1000; // 60 seconds to reconnect before seat is freed
 
@@ -115,6 +116,21 @@ async function handlePlayerAbsence(io, roomId, seat) {
     console.error(`[Rank] خطا در ثبت نتیجه‌ی رنک برای room رها‌شده ${roomId}:`, err);
   }
 
+  // پاداش سکه به بازیکن(های) انسانی که تا آخر موندن - بازیکنی که رها کرده
+  // (abandonedSeat) از پاداش مستثناست.
+  let coinRewards = null;
+  try {
+    coinRewards = await matchRewardService.awardMatchRewards({
+      roomId,
+      mode: finishedRoom.mode,
+      seats: finishedRoom.seats,
+      winningTeam,
+      abandonedSeat: seat,
+    });
+  } catch (err) {
+    console.error(`[MatchReward] خطا در واریز پاداش برای room رها‌شده ${roomId}:`, err);
+  }
+
   const sockets = roomManager.getRoomSockets(roomId);
   for (const sid of sockets) {
     const sio = io.sockets.sockets.get(sid);
@@ -125,6 +141,7 @@ async function handlePlayerAbsence(io, roomId, seat) {
         abandoned: true,
         abandonedSeat: seat,
         rankChanges: rankResults,
+        coinRewards,
       });
     }
   }
@@ -780,10 +797,25 @@ function handleSocket(socket, io) {
           }
         }
 
+        // پاداش سکه به همه‌ی بازیکنان انسانی (برنده بیشتر، بازنده کمتر) - برای
+        // هر mode (CASUAL/RANKED/PRIVATE/AI)، نه فقط RANKED.
+        let coinRewards = null;
+        try {
+          coinRewards = await matchRewardService.awardMatchRewards({
+            roomId,
+            mode: room.mode,
+            seats: room.seats,
+            winningTeam: result.matchWinningTeam,
+          });
+        } catch (err) {
+          console.error(`[MatchReward] خطا در واریز پاداش پایان بازی برای room ${roomId}:`, err);
+        }
+
         emitToRoom('game:match_over', {
           winningTeam: result.matchWinningTeam,
           setsWon: result.setsWon,
           rankChanges: rankResults, // null اگه بازی RANKED نبوده یا ثبت رتبه خطا داد
+          coinRewards, // پاداش سکه‌ی هر بازیکن انسانی - همیشه (برای هر mode) محاسبه می‌شه
         });
         return;
       }

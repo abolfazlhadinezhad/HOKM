@@ -18,6 +18,14 @@ jest.mock('../services/rank.service', () => ({
   applyRankedMatchResult: jest.fn(),
 }));
 
+// matchReward.service (پاداش سکه‌ی پایان بازی - فاز ۱۰) از طریق wallet.service
+// به config/prisma وصل می‌شه که یک PrismaClient واقعی می‌سازه. اگه mock نشه،
+// همین مشکل توضیح‌داده‌شده برای matchmaking.service (بالا) رخ می‌ده. این
+// تست‌ها موضوعشون رنکه نه پاداش سکه، پس فقط یک stub بی‌اثر کافیه.
+jest.mock('../services/matchReward.service', () => ({
+  awardMatchRewards: jest.fn().mockResolvedValue([]),
+}));
+
 // matchmaking.service (به‌صورت غیرمستقیم، از طریق socketHandler.js) به config/redis
 // وصل می‌شه که یک اتصال *واقعی* ioredis می‌سازه. اگه mock نشه، هر بار این فایل تست
 // اجرا بشه یک اتصال واقعی (و بی‌نتیجه، چون Redis روی ماشین تست وجود نداره) باز
