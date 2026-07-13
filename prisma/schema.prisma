@@ -95,6 +95,15 @@ enum FriendRequestStatus {
   BLOCKED
 }
 
+// نوع بستر یک پیام چت - فاز ۱۱. چت داخل بازی (GAME) روی Redis/سوکت زندگی
+// می‌کنه و ephemeral هست (پرسیست نمی‌شه، رجوع کن به chat.service.js)؛ فقط
+// DIRECT و CLAN در این جدول (Postgres) ذخیره می‌شن چون نیاز به تاریخچه‌ی
+// پایدار (بعد از خروج از بازی/آفلاین‌شدن هم قابل‌مرور) دارن.
+enum ChatContextType {
+  DIRECT // پیام خصوصی بین دو کاربر (نیازمند دوستی)
+  CLAN // پیام داخل چت کلن
+}
+
 // ============================================================================
 // USER & PROFILE
 // ============================================================================
@@ -137,6 +146,9 @@ model User {
   reportsReceived Report[] @relation("ReportedUser")
 
   otpCodes OtpCode[]
+
+  // چت (فاز ۱۱)
+  sentChatMessages ChatMessage[] @relation("SentChatMessages")
 
   @@index([phoneNumber])
   @@index([username])
@@ -439,6 +451,7 @@ model Clan {
   members       ClanMember[]
   warsAsClanA   ClanWar[]    @relation("ClanWarClanA")
   warsAsClanB   ClanWar[]    @relation("ClanWarClanB")
+  weeklyScores  ClanWeeklyScore[]
 
   @@index([name])
 }
@@ -474,6 +487,26 @@ model ClanWar {
   @@index([startAt, endAt])
 }
 
+// نسخه‌ی ساده‌ی "Clan Wars" (فاز ۱۱): برخلاف ClanWar بالا که یک نبرد مستقیم
+// و دستی بین دقیقاً دو کلن مشخصه، این مدل یک رقابت جمعی هفتگیه که هر کلن
+// مستقل امتیاز جمع می‌کنه (بدون نیاز به matching با یک کلن دیگه) - هر برد یک
+// عضو در یک بازی HOKM (هر mode) چند امتیاز به کلنش اضافه می‌کنه، و در پایان
+// هفته لیدربرد همه‌ی کلن‌ها بر اساس این امتیاز مرتب می‌شه. یک رکورد جدا
+// به‌ازای هر (کلن، بازه‌ی هفته) - weekStart همیشه شروع هفته (شنبه، نیمه‌شب
+// UTC) رو نگه می‌داره تا کوئری "امتیاز این هفته" ساده و بدون مشکل timezone باشه.
+model ClanWeeklyScore {
+  id        String   @id @default(uuid())
+  clanId    String
+  weekStart DateTime
+  score     Int      @default(0)
+  updatedAt DateTime @updatedAt
+
+  clan Clan @relation(fields: [clanId], references: [id], onDelete: Cascade)
+
+  @@unique([clanId, weekStart])
+  @@index([weekStart, score])
+}
+
 // ============================================================================
 // FRIEND SYSTEM
 // ============================================================================
@@ -506,6 +539,30 @@ model Friendship {
   @@unique([userAId, userBId])
   @@index([userAId])
   @@index([userBId])
+}
+
+// ============================================================================
+// CHAT (فاز ۱۱)
+// ============================================================================
+
+// پیام‌های پایدار (DIRECT بین دو دوست، یا CLAN داخل یک کلن). پیام‌های چت
+// داخل یک بازی (GAME) اینجا ذخیره نمی‌شن - عمر کوتاهی دارن (فقط تا وقتی روم
+// وجود داره) و در Redis کنار خودِ room نگه‌داری می‌شن، رجوع کن به chat.service.js.
+model ChatMessage {
+  id          String           @id @default(uuid())
+  contextType ChatContextType
+  senderId    String
+  // برای DIRECT: userId طرف مقابل مکالمه. برای CLAN: id همون کلن.
+  // (رابطه‌ی صریح Prisma به دو مدل مختلف بسته به contextType عملی نیست،
+  // پس conversationKey رو در سطح اپلیکیشن تفسیر می‌کنیم - نگاه کن به chat.service.js)
+  conversationKey String
+  body        String
+  createdAt   DateTime         @default(now())
+
+  sender User @relation("SentChatMessages", fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([contextType, conversationKey, createdAt])
+  @@index([senderId])
 }
 
 // ============================================================================

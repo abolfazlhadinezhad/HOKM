@@ -10,6 +10,11 @@ const { scheduleBotTurnsIfNeeded } = require('./botRunner');
 const rankService = require('../services/rank.service');
 const matchmakingService = require('../services/matchmaking.service');
 const matchRewardService = require('../services/matchReward.service');
+const friendService = require('../services/friend.service');
+const clanService = require('../services/clan.service');
+const clanWarService = require('../services/clanWar.service');
+const chatService = require('../services/chat.service');
+const inviteService = require('../services/invite.service');
 
 const RECONNECT_TIMEOUT_MS = 60 * 1000; // 60 seconds to reconnect before seat is freed
 
@@ -244,6 +249,43 @@ function broadcastGameState(io, roomId) {
  */
 function emitError(socket, message, code) {
   socket.emit('error', { message, code });
+}
+
+/**
+ * یک رویداد رو مستقیم به سوکتِ یک userId خاص می‌فرسته - صرف‌نظر از این‌که
+ * اون کاربر الان تو یک room هست یا نه (مثلاً برای اطلاع‌رسانی درخواست دوستی،
+ * دعوت به بازی، یا پیام چت مستقیم). اگه کاربر آنلاین نباشه (سوکتی نداره)،
+ * بی‌سروصدا هیچ کاری نمی‌کنه - این رویدادها فقط real-time هستن؛ پیام‌های
+ * پایدار (DIRECT/CLAN) در دیتابیس ذخیره می‌شن و با REST قابل‌بازیابی‌ان، پس
+ * از دست رفتن خودِ event لحظه‌ای مشکلی ایجاد نمی‌کنه.
+ *
+ * @returns {boolean} true اگه کاربر آنلاین بود و رویداد واقعاً ارسال شد
+ */
+function emitToUser(io, targetUserId, event, payload) {
+  const socketId = roomManager.getSocketIdForUser(targetUserId);
+  if (!socketId) return false;
+
+  const sio = io.sockets.sockets.get(socketId);
+  if (!sio) return false;
+
+  sio.emit(event, payload);
+  return true;
+}
+
+/**
+ * یک رویداد رو به همه‌ی اعضای آنلاین یک کلن می‌فرسته (برای چت کلن زنده).
+ * excludeUserId اختیاریه - برای این‌که فرستنده‌ی خودش دوباره پیامش رو (که
+ * از قبل optimistically در UI خودش نشون داده) از سرور دریافت نکنه؛ در عمل
+ * اینجا exclude نمی‌کنیم چون دریافت echo از سرور تضمین می‌کنه UI کلاینت با
+ * created_at واقعی سرور هماهنگ بمونه - تصمیم عمداً این‌طوریه.
+ */
+async function emitToClanMembers(io, clanId, event, payload) {
+  const members = await clanService.getClanDetails({ clanId }).catch(() => null);
+  if (!members) return;
+
+  for (const member of members.members) {
+    emitToUser(io, member.userId, event, payload);
+  }
 }
 
 /**
@@ -591,6 +633,209 @@ function handleSocket(socket, io) {
   });
 
   // =========================================================================
+  // Social Events (فاز ۱۱ — دوستی، دعوت به بازی، کلن، چت)
+  // این بخش کاملاً مستقل از room جاریه؛ کاربر لازم نیست تو هیچ room ای باشه
+  // تا این رویدادها رو صدا بزنه. برخلاف مسیرهای بازی که state روی Redis
+  // (gameState.repository) هست، اکثر این‌ها روی Postgres (Prisma) کار می‌کنن -
+  // چون دوستی/کلن/تاریخچه‌ی چت باید ماندگار باشن، نه فقط برای عمر یک room.
+  // =========================================================================
+
+  /**
+   * data: { receiverId }
+   * درخواست دوستی می‌فرسته. اگه گیرنده آنلاینه، بلافاصله یک نوتیفیکیشن
+   * real-time می‌گیره؛ در غیر این صورت وقتی بعداً REST GET /api/friends/requests/incoming
+   * رو بزنه می‌بینتش.
+   */
+  socket.on('friend:send_request', async (data, callback) => {
+    try {
+      const { receiverId } = data || {};
+      if (!receiverId) {
+        emitError(socket, 'receiverId الزامیه', 'INVALID_PARAMS');
+        if (typeof callback === 'function') callback({ error: 'receiverId الزامیه' });
+        return;
+      }
+
+      const result = await friendService.sendFriendRequest({ senderId: userId, receiverId });
+
+      if (result.autoAccepted !== undefined && result.friendship) {
+        // درخواست معکوس از قبل وجود داشت و خودکار قبول شد - هر دو طرف باید
+        // به‌عنوان "دوست جدید" مطلع بشن، نه "درخواست جدید".
+        emitToUser(io, receiverId, 'friend:new_friend', { friendUserId: userId, friendUsername: username });
+        socket.emit('friend:new_friend', { friendUserId: receiverId });
+      } else {
+        emitToUser(io, receiverId, 'friend:request_received', {
+          requestId: result.request.id,
+          fromUserId: userId,
+          fromUsername: username,
+        });
+      }
+
+      if (typeof callback === 'function') callback({ request: result.request });
+    } catch (err) {
+      emitError(socket, err.message, 'FRIEND_REQUEST_FAILED');
+      if (typeof callback === 'function') callback({ error: err.message });
+    }
+  });
+
+  /**
+   * data: { requestId, accept: boolean }
+   */
+  socket.on('friend:respond_request', async (data, callback) => {
+    try {
+      const { requestId, accept } = data || {};
+      if (!requestId || typeof accept !== 'boolean') {
+        emitError(socket, 'requestId و accept الزامین', 'INVALID_PARAMS');
+        if (typeof callback === 'function') callback({ error: 'requestId و accept الزامین' });
+        return;
+      }
+
+      const result = await friendService.respondToFriendRequest({ requestId, receiverId: userId, accept });
+
+      if (accept && result.friendship) {
+        emitToUser(io, result.request.senderId, 'friend:request_accepted', {
+          byUserId: userId,
+          byUsername: username,
+        });
+      } else {
+        emitToUser(io, result.request.senderId, 'friend:request_declined', { byUserId: userId });
+      }
+
+      if (typeof callback === 'function') callback({ request: result.request });
+    } catch (err) {
+      emitError(socket, err.message, 'FRIEND_RESPOND_FAILED');
+      if (typeof callback === 'function') callback({ error: err.message });
+    }
+  });
+
+  /**
+   * data: { friendUserId, roomId }
+   * دعوت مستقیم یک دوست آنلاین به یک room موجود (CASUAL/PRIVATE با seat خالی).
+   * اگه دوست آنلاین نباشه، دعوت گم می‌شه - کلاینت باید در این حالت کد دعوت
+   * رو به‌جای دعوت مستقیم دستی به اشتراک بذاره (roomState.inviteCode از قبل موجوده).
+   */
+  socket.on('room:invite_friend', async (data, callback) => {
+    try {
+      const { friendUserId, roomId } = data || {};
+      if (!friendUserId || !roomId) {
+        emitError(socket, 'friendUserId و roomId الزامین', 'INVALID_PARAMS');
+        if (typeof callback === 'function') callback({ error: 'friendUserId و roomId الزامین' });
+        return;
+      }
+
+      const { invitePayload } = await inviteService.inviteFriendToRoom({
+        inviterId: userId,
+        inviterDisplayName: username,
+        friendUserId,
+        roomId,
+      });
+
+      const delivered = emitToUser(io, friendUserId, 'room:invite_received', invitePayload);
+
+      if (typeof callback === 'function') callback({ delivered });
+    } catch (err) {
+      emitError(socket, err.message, 'INVITE_FAILED');
+      if (typeof callback === 'function') callback({ error: err.message });
+    }
+  });
+
+  /**
+   * data: { receiverId, body }
+   * پیام چت خصوصی (فقط بین دوستان). فرستنده هم echo رو از طریق ack می‌گیره؛
+   * گیرنده (اگه آنلاینه) رویداد جدا می‌گیره.
+   */
+  socket.on('chat:direct_send', async (data, callback) => {
+    try {
+      const { receiverId, body } = data || {};
+      if (!receiverId || !body) {
+        emitError(socket, 'receiverId و body الزامین', 'INVALID_PARAMS');
+        if (typeof callback === 'function') callback({ error: 'receiverId و body الزامین' });
+        return;
+      }
+
+      const message = await chatService.sendDirectMessage({ senderId: userId, receiverId, body });
+
+      emitToUser(io, receiverId, 'chat:direct_message', message);
+      if (typeof callback === 'function') callback({ message });
+    } catch (err) {
+      emitError(socket, err.message, 'CHAT_SEND_FAILED');
+      if (typeof callback === 'function') callback({ error: err.message });
+    }
+  });
+
+  /**
+   * data: { body }
+   * پیام چت کلن - نیازمند عضویت. به همه‌ی اعضای آنلاین کلن (شامل خودِ فرستنده)
+   * پخش می‌شه تا UI کلاینت‌ها همیشه از سرور echo واقعی رو دریافت کنه.
+   */
+  socket.on('chat:clan_send', async (data, callback) => {
+    try {
+      const { body } = data || {};
+      if (!body) {
+        emitError(socket, 'body الزامیه', 'INVALID_PARAMS');
+        if (typeof callback === 'function') callback({ error: 'body الزامیه' });
+        return;
+      }
+
+      const membership = await clanService.getMyClan({ userId });
+      if (!membership) {
+        emitError(socket, 'عضو هیچ کلنی نیستی', 'NOT_IN_CLAN');
+        if (typeof callback === 'function') callback({ error: 'عضو هیچ کلنی نیستی' });
+        return;
+      }
+
+      const message = await chatService.sendClanMessage({ senderId: userId, clanId: membership.id, body });
+
+      await emitToClanMembers(io, membership.id, 'chat:clan_message', message);
+      if (typeof callback === 'function') callback({ message });
+    } catch (err) {
+      emitError(socket, err.message, 'CHAT_SEND_FAILED');
+      if (typeof callback === 'function') callback({ error: err.message });
+    }
+  });
+
+  /**
+   * data: { body }
+   * پیام چت داخل بازی - فقط برای بازیکنانی که همین الان تو یک room نشستن
+   * (چه در انتظار، چه در حال بازی). به همه‌ی سوکت‌های همون room پخش می‌شه.
+   */
+  socket.on('chat:game_send', async (data, callback) => {
+    try {
+      const session = roomManager.getSession(socket.id);
+      if (!session) {
+        emitError(socket, 'تو هیچ room ای نیستی', 'NOT_IN_ROOM');
+        if (typeof callback === 'function') callback({ error: 'تو هیچ room ای نیستی' });
+        return;
+      }
+
+      const { body } = data || {};
+      if (!body) {
+        emitError(socket, 'body الزامیه', 'INVALID_PARAMS');
+        if (typeof callback === 'function') callback({ error: 'body الزامیه' });
+        return;
+      }
+
+      const message = await chatService.sendGameMessage({
+        roomId: session.roomId,
+        seat: session.seat,
+        userId,
+        displayName: username,
+        body,
+      });
+
+      const sockets = roomManager.getRoomSockets(session.roomId);
+      for (const sid of sockets) {
+        const sio = io.sockets.sockets.get(sid);
+        if (sio) sio.emit('chat:game_message', message);
+      }
+
+      if (typeof callback === 'function') callback({ message });
+    } catch (err) {
+      emitError(socket, err.message, 'CHAT_SEND_FAILED');
+      if (typeof callback === 'function') callback({ error: err.message });
+    }
+  });
+
+  // =========================================================================
   // Game Events
   // =========================================================================
 
@@ -811,11 +1056,27 @@ function handleSocket(socket, io) {
           console.error(`[MatchReward] خطا در واریز پاداش پایان بازی برای room ${roomId}:`, err);
         }
 
+        // فاز ۱۱: اگه بازیکن(های) تیم برنده عضو یک کلن باشن، به امتیاز هفتگی
+        // کلن‌شون اضافه می‌شه (نسخه‌ی ساده‌ی Clan Wars). این فقط برای پایان
+        // طبیعی بازی حساب می‌شه، نه برای بازی‌های رهاشده (handlePlayerAbsence) -
+        // چون باخت خودکار تیم مقابل به‌خاطر ترک بازیکن یک "برد" واقعی نیست.
+        let clanRewards = null;
+        try {
+          clanRewards = await clanWarService.awardWinToClans({
+            seats: room.seats,
+            winningTeam: result.matchWinningTeam,
+            mode: room.mode,
+          });
+        } catch (err) {
+          console.error(`[ClanWar] خطا در ثبت امتیاز هفتگی کلن برای room ${roomId}:`, err);
+        }
+
         emitToRoom('game:match_over', {
           winningTeam: result.matchWinningTeam,
           setsWon: result.setsWon,
           rankChanges: rankResults, // null اگه بازی RANKED نبوده یا ثبت رتبه خطا داد
           coinRewards, // پاداش سکه‌ی هر بازیکن انسانی - همیشه (برای هر mode) محاسبه می‌شه
+          clanRewards, // آرایه‌ی کلن‌هایی که امتیاز هفتگی گرفتن (خالی اگه کسی عضو کلن نبود)
         });
         return;
       }
