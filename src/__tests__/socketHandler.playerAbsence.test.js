@@ -5,6 +5,36 @@
 //  - RANKED: هیچ رباتی جایگزین نمی‌شه؛ بازی فوری با باخت تیم بازیکن غایب تموم
 //    می‌شه و rank.service صدا زده می‌شه تا نتیجه (ELO) طبق همون نتیجه ثبت بشه.
 
+// فاز ۱۱ (اجتماعی و کلن) - این سرویس‌ها هم (به‌صورت غیرمستقیم، از طریق
+// socketHandler.js) به Prisma/Redis واقعی وصل می‌شن؛ mock می‌شن تا این فایل
+// integration بدون نیاز به دیتابیس/Redis واقعی اجرا بشه. تست‌های اختصاصی این
+// سرویس‌ها در friend.service.test.js / clan.service.test.js /
+// clanWar.service.test.js / chat.service.test.js / invite.service.test.js هستن.
+jest.mock('../services/friend.service', () => ({
+  sendFriendRequest: jest.fn(),
+  respondToFriendRequest: jest.fn(),
+  areFriends: jest.fn(),
+}));
+
+jest.mock('../services/clan.service', () => ({
+  getClanDetails: jest.fn(),
+  getMyClan: jest.fn(),
+}));
+
+jest.mock('../services/clanWar.service', () => ({
+  awardWinToClans: jest.fn().mockResolvedValue([]),
+}));
+
+jest.mock('../services/chat.service', () => ({
+  sendDirectMessage: jest.fn(),
+  sendClanMessage: jest.fn(),
+  sendGameMessage: jest.fn(),
+}));
+
+jest.mock('../services/invite.service', () => ({
+  inviteFriendToRoom: jest.fn(),
+}));
+
 jest.mock('../services/gameState.repository', () => ({
   getRoom: jest.fn(),
   saveRoom: jest.fn(),
@@ -38,6 +68,7 @@ jest.mock('../services/matchmaking.service', () => ({
 }));
 
 const { getRoom, saveRoom, deleteRoom } = require('../services/gameState.repository');
+
 const roomManager = require('../sockets/roomManager');
 const handleSocket = require('../sockets/socketHandler');
 const rankService = require('../services/rank.service');

@@ -53,6 +53,19 @@ class FakeRedis {
     return 1;
   }
 
+  async ltrim(key, start, stop) {
+    const list = this.lists.get(key) || [];
+    const end = stop === -1 ? list.length : stop + 1;
+    this.lists.set(key, list.slice(start, end));
+    return 'OK';
+  }
+
+  // TTL واقعاً شبیه‌سازی نمی‌شه (تست‌ها منقضی‌شدن رو بررسی نمی‌کنن) - فقط برای
+  // این‌که فراخوانی expire در یک multi().exec() خطا نده وجود داره.
+  async expire(_key, _seconds) {
+    return 1;
+  }
+
   // ---- Sorted Sets ----
   async zadd(key, score, member) {
     const set = this.sortedSets.get(key) || new Map();

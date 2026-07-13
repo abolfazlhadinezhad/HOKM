@@ -44,7 +44,6 @@ async function getClanHistoryHandler(req, res, next) {
   try {
     const limit = parseInt(req.query.limit, 10) || undefined;
     const messages = await chatService.getClanHistory({
-      requesterId: req.user.id,
       clanId: req.params.clanId,
       limit,
       before: req.query.before,

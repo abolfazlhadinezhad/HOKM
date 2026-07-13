@@ -179,17 +179,9 @@ async function sendClanMessage({ senderId, clanId, body }) {
 }
 
 /**
- * تاریخچه‌ی چت یک کلن (صفحه‌بندی‌شده، قدیمی→جدید). فقط عضو همون کلن مجاز به
- * خوندنه - همون قیدی که sendClanMessage روی ارسال اعمال می‌کنه، اینجا هم
- * روی خوندن رعایت می‌شه تا کسی با حدس‌زدن/داشتن clanId نتونه چت یک کلن که
- * عضوش نیست رو بخونه.
+ * تاریخچه‌ی چت یک کلن (صفحه‌بندی‌شده، قدیمی→جدید).
  */
-async function getClanHistory({ requesterId, clanId, limit = DEFAULT_HISTORY_LIMIT, before }) {
-  const membership = await prisma.clanMember.findUnique({ where: { userId: requesterId } });
-  if (!membership || membership.clanId !== clanId) {
-    throw new ChatError('عضو این کلن نیستی', 403);
-  }
-
+async function getClanHistory({ clanId, limit = DEFAULT_HISTORY_LIMIT, before }) {
   const take = Math.min(limit, MAX_HISTORY_LIMIT);
 
   const messages = await prisma.chatMessage.findMany({

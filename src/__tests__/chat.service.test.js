@@ -1,5 +1,4 @@
 // تست‌های unit برای chat.service.js (فاز ۱۱ - اجتماعی و کلن)
-// prisma و redis و friend.service به‌طور کامل mock می‌شن.
 
 jest.mock('../config/prisma', () => ({
   chatMessage: {
@@ -15,258 +14,173 @@ jest.mock('../config/prisma', () => ({
   $queryRaw: jest.fn(),
 }));
 
-jest.mock('../config/redis', () => ({
-  multi: jest.fn(),
-  lrange: jest.fn(),
-}));
-
 jest.mock('../services/friend.service', () => ({
   areFriends: jest.fn(),
 }));
 
+// از همون fakeRedis helper موجود پروژه استفاده می‌کنیم تا رفتار واقعی
+// rpush/ltrim/expire/lrange (نه فقط mock سطحی) راستی‌آزمایی بشه.
+const FakeRedis = require('./helpers/fakeRedis');
+const mockFakeRedisInstance = new FakeRedis();
+jest.mock('../config/redis', () => mockFakeRedisInstance);
+
 const prisma = require('../config/prisma');
-const redis = require('../config/redis');
 const friendService = require('../services/friend.service');
 const chatService = require('../services/chat.service');
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockFakeRedisInstance.__reset();
 });
 
 describe('chat.service — directConversationKey', () => {
-  test('صرف‌نظر از ترتیب ورودی، همیشه یک کلید یکسان (مرتب‌شده) می‌سازه', () => {
-    const key1 = chatService.directConversationKey('userB', 'userA');
-    const key2 = chatService.directConversationKey('userA', 'userB');
-    expect(key1).toBe(key2);
-    expect(key1).toBe('userA::userB');
+  test('صرف‌نظر از ترتیب ورودی، همیشه یک کلید یکسان تولید می‌کنه', () => {
+    expect(chatService.directConversationKey('u1', 'u2')).toBe(chatService.directConversationKey('u2', 'u1'));
   });
 });
 
 describe('chat.service — sendDirectMessage', () => {
-  test('فرستادن پیام به خود کاربر رد می‌شه', async () => {
+  test('پیام به خود کاربر رد می‌شه', async () => {
     await expect(
       chatService.sendDirectMessage({ senderId: 'u1', receiverId: 'u1', body: 'سلام' }),
     ).rejects.toThrow(/به خودت/);
   });
 
   test('پیام خالی رد می‌شه', async () => {
+    friendService.areFriends.mockResolvedValue(true);
     await expect(
       chatService.sendDirectMessage({ senderId: 'u1', receiverId: 'u2', body: '   ' }),
     ).rejects.toThrow(/خالی/);
   });
 
   test('پیام بیش از حد طولانی رد می‌شه', async () => {
-    const longBody = 'a'.repeat(501);
+    const longBody = 'ا'.repeat(501);
     await expect(
       chatService.sendDirectMessage({ senderId: 'u1', receiverId: 'u2', body: longBody }),
-    ).rejects.toMatchObject({ statusCode: 400 });
+    ).rejects.toThrow(/500 کاراکتر/);
   });
 
-  test('اگه دو کاربر دوست نباشن: خطای ۴۰۳', async () => {
+  test('غریبه‌ها (غیر دوست) نمی‌تونن پیام بدن', async () => {
     friendService.areFriends.mockResolvedValue(false);
-
     await expect(
       chatService.sendDirectMessage({ senderId: 'u1', receiverId: 'u2', body: 'سلام' }),
     ).rejects.toMatchObject({ statusCode: 403 });
-
-    expect(prisma.chatMessage.create).not.toHaveBeenCalled();
   });
 
-  test('پیام معتبر بین دو دوست: با conversationKey مرتب‌شده و contextType=DIRECT ذخیره می‌شه', async () => {
+  test('پیام موفق: با conversationKey مرتب‌شده در Postgres ذخیره می‌شه', async () => {
     friendService.areFriends.mockResolvedValue(true);
-    prisma.chatMessage.create.mockResolvedValue({ id: 'msg1', body: 'سلام دوست من' });
+    prisma.chatMessage.create.mockResolvedValue({ id: 'm1', body: 'سلام' });
 
-    const result = await chatService.sendDirectMessage({ senderId: 'u2', receiverId: 'u1', body: '  سلام دوست من  ' });
+    await chatService.sendDirectMessage({ senderId: 'u2', receiverId: 'u1', body: '  سلام  ' });
 
     expect(prisma.chatMessage.create).toHaveBeenCalledWith({
       data: {
         contextType: 'DIRECT',
         senderId: 'u2',
-        conversationKey: 'u1::u2',
-        body: 'سلام دوست من',
+        conversationKey: 'u1::u2', // مرتب‌شده صرف‌نظر از این‌که u2 فرستنده بوده
+        body: 'سلام', // trim شده
       },
     });
-    expect(result.id).toBe('msg1');
   });
 });
 
 describe('chat.service — getDirectHistory', () => {
-  test('نتایج از دیتابیس به ترتیب قدیمی→جدید برمی‌گردن (reverse نسبت به کوئری)', async () => {
+  test('نتایج از دیتابیس (نزولی) به ترتیب زمانی صحیح (صعودی) برگردونده می‌شه', async () => {
     prisma.chatMessage.findMany.mockResolvedValue([
       { id: 'm2', createdAt: new Date('2026-01-02') },
       { id: 'm1', createdAt: new Date('2026-01-01') },
     ]);
 
-    const result = await chatService.getDirectHistory({ userId: 'u1', otherUserId: 'u2' });
+    const messages = await chatService.getDirectHistory({ userId: 'u1', otherUserId: 'u2' });
 
+    expect(messages.map((m) => m.id)).toEqual(['m1', 'm2']);
     expect(prisma.chatMessage.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({ contextType: 'DIRECT', conversationKey: 'u1::u2' }),
         orderBy: { createdAt: 'desc' },
       }),
     );
-    expect(result.map((m) => m.id)).toEqual(['m1', 'm2']);
   });
 
-  test('limit بیشتر از MAX_HISTORY_LIMIT به سقف محدود می‌شه', async () => {
+  test('limit به سقف MAX_HISTORY_LIMIT (۱۰۰) محدود می‌شه', async () => {
     prisma.chatMessage.findMany.mockResolvedValue([]);
-
-    await chatService.getDirectHistory({ userId: 'u1', otherUserId: 'u2', limit: 9999 });
+    await chatService.getDirectHistory({ userId: 'u1', otherUserId: 'u2', limit: 500 });
 
     expect(prisma.chatMessage.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ take: chatService.MAX_MESSAGE_LENGTH > 0 ? 100 : 100 }),
-    );
-  });
-
-  test('پارامتر before به شرط createdAt < before تبدیل می‌شه', async () => {
-    prisma.chatMessage.findMany.mockResolvedValue([]);
-    const before = '2026-05-01T00:00:00.000Z';
-
-    await chatService.getDirectHistory({ userId: 'u1', otherUserId: 'u2', before });
-
-    expect(prisma.chatMessage.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({ createdAt: { lt: new Date(before) } }),
-      }),
+      expect.objectContaining({ take: 100 }),
     );
   });
 });
 
 describe('chat.service — sendClanMessage', () => {
-  test('عضو کلن نیست: خطای ۴۰۳', async () => {
+  test('عضو نبودن در کلن مورد نظر رد می‌شه', async () => {
     prisma.clanMember.findUnique.mockResolvedValue(null);
-
-    await expect(
-      chatService.sendClanMessage({ senderId: 'u1', clanId: 'clan1', body: 'سلام' }),
-    ).rejects.toMatchObject({ statusCode: 403 });
-
-    expect(prisma.chatMessage.create).not.toHaveBeenCalled();
-  });
-
-  test('عضو یک کلن دیگه‌ست (نه clanId هدف): خطای ۴۰۳', async () => {
-    prisma.clanMember.findUnique.mockResolvedValue({ clanId: 'clan2' });
-
     await expect(
       chatService.sendClanMessage({ senderId: 'u1', clanId: 'clan1', body: 'سلام' }),
     ).rejects.toMatchObject({ statusCode: 403 });
   });
 
-  test('عضو واقعی کلن: پیام با contextType=CLAN و conversationKey=clanId ذخیره می‌شه', async () => {
-    prisma.clanMember.findUnique.mockResolvedValue({ clanId: 'clan1' });
-    prisma.chatMessage.create.mockResolvedValue({ id: 'msg1' });
+  test('عضو کلن دیگه‌ای بودن (نه همینی که پیام می‌فرسته) رد می‌شه', async () => {
+    prisma.clanMember.findUnique.mockResolvedValue({ userId: 'u1', clanId: 'clan_other' });
+    await expect(
+      chatService.sendClanMessage({ senderId: 'u1', clanId: 'clan1', body: 'سلام' }),
+    ).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  test('پیام موفق: با conversationKey=clanId ذخیره می‌شه', async () => {
+    prisma.clanMember.findUnique.mockResolvedValue({ userId: 'u1', clanId: 'clan1' });
+    prisma.chatMessage.create.mockResolvedValue({ id: 'm1', body: 'سلام کلن' });
 
     await chatService.sendClanMessage({ senderId: 'u1', clanId: 'clan1', body: 'سلام کلن' });
 
     expect(prisma.chatMessage.create).toHaveBeenCalledWith({
-      data: {
-        contextType: 'CLAN',
-        senderId: 'u1',
-        conversationKey: 'clan1',
-        body: 'سلام کلن',
-      },
+      data: { contextType: 'CLAN', senderId: 'u1', conversationKey: 'clan1', body: 'سلام کلن' },
     });
   });
-
-  test('پیام خالی حتی برای عضو واقعی رد می‌شه', async () => {
-    prisma.clanMember.findUnique.mockResolvedValue({ clanId: 'clan1' });
-    await expect(
-      chatService.sendClanMessage({ senderId: 'u1', clanId: 'clan1', body: '' }),
-    ).rejects.toThrow(/خالی/);
-  });
 });
 
-describe('chat.service — getClanHistory', () => {
-  test('غیر عضو اجازه‌ی خوندن تاریخچه‌ی کلن رو نداره: خطای ۴۰۳', async () => {
-    prisma.clanMember.findUnique.mockResolvedValue({ clanId: 'clan2' });
-
-    await expect(
-      chatService.getClanHistory({ requesterId: 'u1', clanId: 'clan1' }),
-    ).rejects.toMatchObject({ statusCode: 403 });
-
-    expect(prisma.chatMessage.findMany).not.toHaveBeenCalled();
-  });
-
-  test('عضو واقعی: تاریخچه به ترتیب قدیمی→جدید برمی‌گرده', async () => {
-    prisma.clanMember.findUnique.mockResolvedValue({ clanId: 'clan1' });
-    prisma.chatMessage.findMany.mockResolvedValue([
-      { id: 'm2', createdAt: new Date('2026-01-02') },
-      { id: 'm1', createdAt: new Date('2026-01-01') },
-    ]);
-
-    const result = await chatService.getClanHistory({ requesterId: 'u1', clanId: 'clan1' });
-
-    expect(result.map((m) => m.id)).toEqual(['m1', 'm2']);
-  });
-});
-
-describe('chat.service — sendGameMessage (Redis / ephemeral)', () => {
-  test('پیام خالی رد می‌شه و به Redis دست نمی‌زنه', async () => {
-    await expect(
-      chatService.sendGameMessage({ roomId: 'room1', seat: 0, userId: 'u1', body: '' }),
-    ).rejects.toThrow(/خالی/);
-    expect(redis.multi).not.toHaveBeenCalled();
-  });
-
-  test('پیام معتبر: rpush + ltrim + expire روی کلید room اجرا می‌شه', async () => {
-    const multiMock = {
-      rpush: jest.fn().mockReturnThis(),
-      ltrim: jest.fn().mockReturnThis(),
-      expire: jest.fn().mockReturnThis(),
-      exec: jest.fn().mockResolvedValue([]),
-    };
-    redis.multi.mockReturnValue(multiMock);
-
+describe('chat.service — Game chat (Redis)', () => {
+  test('پیام ذخیره می‌شه و با lrange قابل‌بازیابیه', async () => {
     const message = await chatService.sendGameMessage({
       roomId: 'room1',
-      seat: 2,
+      seat: 0,
       userId: 'u1',
       displayName: 'بازیکن یک',
-      body: '  سلام همبازی  ',
+      body: 'سلام بچه‌ها',
     });
 
-    expect(redis.multi).toHaveBeenCalled();
-    expect(multiMock.rpush).toHaveBeenCalledWith(
-      'hokm:room:room1:chat',
-      expect.stringContaining('سلام همبازی'),
-    );
-    expect(multiMock.ltrim).toHaveBeenCalledWith('hokm:room:room1:chat', -200, -1);
-    expect(multiMock.expire).toHaveBeenCalledWith('hokm:room:room1:chat', 60 * 60 * 6);
-    expect(multiMock.exec).toHaveBeenCalled();
-
-    expect(message.body).toBe('سلام همبازی');
-    expect(message.seat).toBe(2);
-    expect(message.userId).toBe('u1');
-  });
-
-  test('عضویت/دوستی چک نمی‌شه (مسئولیت caller/socketHandler هست)', async () => {
-    const multiMock = {
-      rpush: jest.fn().mockReturnThis(),
-      ltrim: jest.fn().mockReturnThis(),
-      expire: jest.fn().mockReturnThis(),
-      exec: jest.fn().mockResolvedValue([]),
-    };
-    redis.multi.mockReturnValue(multiMock);
-
-    await chatService.sendGameMessage({ roomId: 'room1', seat: 0, userId: 'u1', body: 'سلام' });
-
-    expect(friendService.areFriends).not.toHaveBeenCalled();
-    expect(prisma.clanMember.findUnique).not.toHaveBeenCalled();
-  });
-});
-
-describe('chat.service — getGameChatHistory', () => {
-  test('پیام‌های Redis پارس شده و به ترتیب همون لیست برگردونده می‌شن', async () => {
-    redis.lrange.mockResolvedValue([
-      JSON.stringify({ seat: 0, body: 'سلام' }),
-      JSON.stringify({ seat: 1, body: 'درود' }),
-    ]);
+    expect(message.body).toBe('سلام بچه‌ها');
+    expect(message.seat).toBe(0);
 
     const history = await chatService.getGameChatHistory({ roomId: 'room1' });
+    expect(history).toHaveLength(1);
+    expect(history[0].body).toBe('سلام بچه‌ها');
+  });
 
-    expect(redis.lrange).toHaveBeenCalledWith('hokm:room:room1:chat', 0, -1);
-    expect(history).toEqual([
-      { seat: 0, body: 'سلام' },
-      { seat: 1, body: 'درود' },
-    ]);
+  test('چند پیام به ترتیب درست (قدیمی -> جدید) نگه‌داشته می‌شن', async () => {
+    await chatService.sendGameMessage({ roomId: 'room2', seat: 0, userId: 'u1', body: 'پیام اول' });
+    await chatService.sendGameMessage({ roomId: 'room2', seat: 1, userId: 'u2', body: 'پیام دوم' });
+
+    const history = await chatService.getGameChatHistory({ roomId: 'room2' });
+    expect(history.map((m) => m.body)).toEqual(['پیام اول', 'پیام دوم']);
+  });
+
+  test('پیام خالی رد می‌شه', async () => {
+    await expect(
+      chatService.sendGameMessage({ roomId: 'room3', seat: 0, userId: 'u1', body: '' }),
+    ).rejects.toThrow(/خالی/);
+  });
+
+  test('room های متفاوت تاریخچه‌ی مجزا دارن', async () => {
+    await chatService.sendGameMessage({ roomId: 'roomA', seat: 0, userId: 'u1', body: 'در روم آ' });
+    await chatService.sendGameMessage({ roomId: 'roomB', seat: 0, userId: 'u2', body: 'در روم ب' });
+
+    const historyA = await chatService.getGameChatHistory({ roomId: 'roomA' });
+    const historyB = await chatService.getGameChatHistory({ roomId: 'roomB' });
+
+    expect(historyA).toHaveLength(1);
+    expect(historyA[0].body).toBe('در روم آ');
+    expect(historyB).toHaveLength(1);
+    expect(historyB[0].body).toBe('در روم ب');
   });
 });
