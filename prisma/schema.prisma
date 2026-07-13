@@ -115,6 +115,8 @@ model User {
   profile          Profile?
   currencyWallet   CurrencyWallet?
   transactions     CurrencyTransaction[]
+  dailyLoginClaims DailyLoginClaim[]
+  paymentOrders    PaymentOrder[]
   ranks            UserRank[]
   gameParticipants GameParticipant[]
   gameResults      GameResultPlayer[]
@@ -304,6 +306,68 @@ model CurrencyWallet {
   updatedAt  DateTime @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// یک رکورد به‌ازای هر روزی که کاربر جایزه‌ی روزانه‌ی لاگین رو claim کرده. برای
+// چک "امروز گرفته یا نه" (یکتایی روی userId+claimDate) و محاسبه‌ی streak
+// (روزهای متوالی) استفاده می‌شه. claimDate فقط تاریخ (بدون ساعت، به‌وقت UTC نیمه‌شب)
+// ذخیره می‌شه تا مقایسه‌ی "امروز" ساده و بدون مشکل timezone باشه.
+model DailyLoginClaim {
+  id         String   @id @default(uuid())
+  userId     String
+  claimDate  DateTime // نیمه‌شب UTC همون روز - نه timestamp دقیق لحظه‌ی claim
+  streakDay  Int // چندمین روز متوالیه (۱ یعنی شروع تازه‌ی streak)
+  rewardCoin Int
+  createdAt  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, claimDate])
+  @@index([userId, claimDate])
+}
+
+// یک بسته‌ی قابل‌خرید الماس با پول واقعی (مثلاً "۱۰۰ الماس - ۵۰,۰۰۰ تومان").
+// مدیر می‌تونه از طریق دیتابیس/seed این بسته‌ها رو تعریف/غیرفعال کنه.
+model GemPackage {
+  id          String   @id @default(uuid())
+  name        String // مثلاً "بسته‌ی ۱۰۰ الماسی"
+  gemAmount   Int
+  priceToman  Int // قیمت به تومان - Zarinpal مبلغ رو به ریال می‌خواد (priceToman * 10)
+  isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  paymentOrders PaymentOrder[]
+
+  @@index([isActive, sortOrder])
+}
+
+enum PaymentOrderStatus {
+  PENDING // درخواست پرداخت به زرین‌پال ثبت شده، هنوز کاربر پرداخت نکرده/callback نیومده
+  VERIFIED // پرداخت با موفقیت تایید شد و الماس واریز شد
+  FAILED // پرداخت ناموفق بود یا لغو شد
+}
+
+// هر تلاش برای خرید الماس با درگاه زرین‌پال یک PaymentOrder می‌سازه. authority
+// شناسه‌ای‌ست که زرین‌پال موقع درخواست پرداخت برمی‌گردونه و برای verify کردن
+// بعد از بازگشت کاربر از درگاه لازمه. refId شناسه‌ی نهایی تراکنش موفقه (بعد از verify).
+model PaymentOrder {
+  id            String              @id @default(uuid())
+  userId        String
+  gemPackageId  String
+  amountToman   Int // مبلغ نهایی (snapshot از GemPackage.priceToman لحظه‌ی خرید - تغییر قیمت بعدی روی سفارش‌های قبلی اثر نذاره)
+  gemAmount     Int // snapshot مشابه
+  authority     String?             @unique // کد authority زرین‌پال (بعد از createPaymentRequest پر می‌شه)
+  refId         String? // شناسه‌ی مرجع تراکنش موفق زرین‌پال (بعد از verify پر می‌شه)
+  status        PaymentOrderStatus  @default(PENDING)
+  createdAt     DateTime            @default(now())
+  verifiedAt    DateTime?
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  gemPackage GemPackage @relation(fields: [gemPackageId], references: [id])
+
+  @@index([userId, status])
+  @@index([authority])
 }
 
 model CurrencyTransaction {

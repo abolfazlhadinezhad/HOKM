@@ -24,6 +24,12 @@ jest.mock('../services/rank.service', () => ({
   applyRankedMatchResult: jest.fn().mockResolvedValue({ seasonId: null, playerResults: [] }),
 }));
 
+// matchReward.service (فاز ۱۰) از طریق wallet.service به یک PrismaClient واقعی
+// وصل می‌شه - باید mock بشه تا این فایل تست بدون نیاز به دیتابیس واقعی اجرا بشه.
+jest.mock('../services/matchReward.service', () => ({
+  awardMatchRewards: jest.fn().mockResolvedValue([]),
+}));
+
 // matchmaking.service (به‌صورت غیرمستقیم، از طریق socketHandler.js) به config/redis
 // وصل می‌شه که یک اتصال *واقعی* ioredis می‌سازه. اگه mock نشه، هر بار این فایل تست
 // اجرا بشه یک اتصال واقعی (و بی‌نتیجه، چون Redis روی ماشین تست وجود نداره) باز

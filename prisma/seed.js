@@ -96,11 +96,29 @@ async function main() {
     },
   });
 
+  await prisma.shopItem.create({
+    data: {
+      name: 'پشت کارت سنتی ایرانی',
+      category: 'CARD_BACK',
+      priceCoin: 450,
+      description: 'طرح تذهیب سنتی برای پشت کارت‌ها',
+    },
+  });
+
   const tableTheme = await prisma.shopItem.create({
     data: {
       name: 'میز چوبی سنتی',
       category: 'TABLE_THEME',
       priceCoin: 500,
+    },
+  });
+
+  await prisma.shopItem.create({
+    data: {
+      name: 'میز مخملی سبز',
+      category: 'TABLE_THEME',
+      priceCoin: 500,
+      description: 'همون حس میزهای کازینو',
     },
   });
 
@@ -112,7 +130,36 @@ async function main() {
     },
   });
 
-  console.log('۳ آیتم شاپ نمونه ساخته شد.');
+  await prisma.shopItem.create({
+    data: {
+      name: 'آواتار شاه',
+      category: 'AVATAR',
+      priceCoin: 800,
+      priceGem: 15, // هم با سکه هم با الماس قابل‌خریده - کاربر انتخاب می‌کنه
+    },
+  });
+
+  await prisma.shopItem.create({
+    data: {
+      name: 'آواتار وزیر',
+      category: 'AVATAR',
+      priceCoin: 600,
+    },
+  });
+
+  console.log('۷ آیتم شاپ نمونه ساخته شد.');
+
+  // ---- بسته‌های الماس نمونه (برای درگاه پرداخت زرین‌پال - فاز ۱۰) ----
+  await prisma.gemPackage.createMany({
+    data: [
+      { name: 'بسته‌ی کوچک', gemAmount: 50, priceToman: 25000, sortOrder: 1 },
+      { name: 'بسته‌ی متوسط', gemAmount: 120, priceToman: 50000, sortOrder: 2 },
+      { name: 'بسته‌ی بزرگ', gemAmount: 300, priceToman: 110000, sortOrder: 3 },
+      { name: 'بسته‌ی ویژه', gemAmount: 700, priceToman: 240000, sortOrder: 4 },
+    ],
+  });
+
+  console.log('۴ بسته‌ی الماس نمونه ساخته شد.');
 
   // ---- خرید نمونه ----
   await prisma.userInventoryItem.create({

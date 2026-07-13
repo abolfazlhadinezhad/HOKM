@@ -19,6 +19,13 @@ jest.mock('../services/rank.service', () => ({
   applyRankedMatchResult: jest.fn(),
 }));
 
+// matchReward.service (فاز ۱۰) از طریق wallet.service به یک PrismaClient واقعی
+// وصل می‌شه - باید mock بشه تا این فایل تست (که موضوعش غیبت بازیکنه، نه پاداش
+// سکه) بدون نیاز به دیتابیس واقعی اجرا بشه.
+jest.mock('../services/matchReward.service', () => ({
+  awardMatchRewards: jest.fn().mockResolvedValue([]),
+}));
+
 jest.mock('../services/matchmaking.service', () => ({
   tryFormCasualMatch: jest.fn().mockResolvedValue(null),
   tryFormRankedMatch: jest.fn().mockResolvedValue(null),
