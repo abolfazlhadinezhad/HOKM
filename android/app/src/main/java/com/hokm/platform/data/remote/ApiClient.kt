@@ -68,4 +68,16 @@ object ApiClient {
     fun createEconomyApi(tokenManager: TokenManager): EconomyApi {
         return buildRetrofit(tokenManager).create(EconomyApi::class.java)
     }
+
+    fun createFriendApi(tokenManager: TokenManager): FriendApi {
+        return buildRetrofit(tokenManager).create(FriendApi::class.java)
+    }
+
+    fun createClanApi(tokenManager: TokenManager): ClanApi {
+        return buildRetrofit(tokenManager).create(ClanApi::class.java)
+    }
+
+    fun createChatApi(tokenManager: TokenManager): ChatApi {
+        return buildRetrofit(tokenManager).create(ChatApi::class.java)
+    }
 }

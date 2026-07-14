@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.hokm.platform.HokmApp
+import com.hokm.platform.domain.Friend
 import com.hokm.platform.domain.RoomStateUpdate
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,6 +33,7 @@ data class SeatInfo(
 class RoomViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as HokmApp
     private val socketManager = app.container.socketManager
+    private val friendRepository = app.container.friendRepository
 
     private val _roomState = MutableStateFlow<RoomState?>(
         socketManager.roomState.value?.toRoomState()?.copy(gameStarted = socketManager.gameStartedForCurrentRoom.value),
@@ -42,6 +44,23 @@ class RoomViewModel(application: Application) : AndroidViewModel(application) {
         private set
 
     var errorMessage by mutableStateOf<String?>(null)
+        private set
+
+    // =========================================================================
+    // فاز ۱۱ - دعوت مستقیم دوست به این room (room:invite_friend)
+    // =========================================================================
+
+    var friends by mutableStateOf<List<Friend>>(emptyList())
+        private set
+
+    var isLoadingFriends by mutableStateOf(false)
+        private set
+
+    /** userId دوستی که همین الان دعوتش در حال ارساله - برای نمایش لودینگ فقط همون ردیف. */
+    var invitingFriendId by mutableStateOf<String?>(null)
+        private set
+
+    var inviteFeedback by mutableStateOf<String?>(null)
         private set
 
     init {
@@ -144,5 +163,50 @@ class RoomViewModel(application: Application) : AndroidViewModel(application) {
     fun leaveRoom() {
         socketManager.leaveRoom()
         _roomState.value = null
+    }
+
+    /** لیست دوستان رو برای دیالوگ «دعوت دوست» می‌خونه. */
+    fun loadFriends() {
+        viewModelScope.launch {
+            isLoadingFriends = true
+            try {
+                friends = friendRepository.listFriends()
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "خطا در دریافت لیست دوستان"
+            } finally {
+                isLoadingFriends = false
+            }
+        }
+    }
+
+    /**
+     * یک دوست رو مستقیم به این room دعوت می‌کنه (room:invite_friend). اگه دوست
+     * آنلاین نباشه، دعوت گم می‌شه - بک‌اند فقط اگه واقعاً تحویل داده بشه
+     * delivered=true برمی‌گردونه (نگاه کن به invite.service.js).
+     */
+    fun inviteFriend(friendUserId: String, friendDisplayName: String) {
+        val roomId = _roomState.value?.roomId
+        if (roomId.isNullOrBlank()) return
+
+        viewModelScope.launch {
+            invitingFriendId = friendUserId
+            inviteFeedback = null
+            try {
+                val delivered = socketManager.inviteFriendToRoom(friendUserId, roomId)
+                inviteFeedback = if (delivered) {
+                    "دعوت برای $friendDisplayName ارسال شد"
+                } else {
+                    "$friendDisplayName الان آنلاین نیست - به‌جاش کد دعوت رو براش بفرست"
+                }
+            } catch (e: Exception) {
+                inviteFeedback = e.message ?: "خطا در ارسال دعوت"
+            } finally {
+                invitingFriendId = null
+            }
+        }
+    }
+
+    fun dismissInviteFeedback() {
+        inviteFeedback = null
     }
 }

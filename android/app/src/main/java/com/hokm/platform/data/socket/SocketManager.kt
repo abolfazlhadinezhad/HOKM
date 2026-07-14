@@ -3,12 +3,17 @@ package com.hokm.platform.data.socket
 import android.util.Log
 import com.hokm.platform.BuildConfig
 import com.hokm.platform.domain.CoinReward
+import com.hokm.platform.domain.FriendRequestReceivedEvent
+import com.hokm.platform.domain.FriendResponseEvent
+import com.hokm.platform.domain.GameChatMessage
 import com.hokm.platform.domain.GameState
 import com.hokm.platform.domain.MatchResult
+import com.hokm.platform.domain.NewFriendEvent
 import com.hokm.platform.domain.QueueStatus
 import com.hokm.platform.domain.QueueType
 import com.hokm.platform.domain.RankChange
 import com.hokm.platform.domain.RankTier
+import com.hokm.platform.domain.RoomInvite
 import com.hokm.platform.domain.RoomStateUpdate
 import com.hokm.platform.domain.SeatInfo
 import com.hokm.platform.domain.toGameState
@@ -29,6 +34,19 @@ import org.json.JSONObject
 import java.net.URI
 
 data class TrickResultEvent(val winningSeat: Int)
+
+/**
+ * یک پیام خام DIRECT یا CLAN که تازه از سوکت رسیده (chat:direct_message /
+ * chat:clan_message). عمداً domain.ChatMessage نیست: بک‌اند نام فرستنده رو
+ * همراه پیام نمی‌فرسته (فقط senderId)، پس resolve کردن senderDisplayName باید
+ * سمت ViewModel (که به لیست دوستان/اعضای کلن دسترسی داره) انجام بشه، نه اینجا.
+ */
+data class IncomingChatMessage(
+    val id: String,
+    val senderId: String,
+    val body: String,
+    val createdAt: String,
+)
 
 /**
  * کلیدهای یک JSONObject رو به‌صورت List<String> صریح برمی‌گردونه.
@@ -111,6 +129,39 @@ class SocketManager(private val tokenManager: TokenManager) {
     // Error events
     private val _errors = MutableSharedFlow<String>()
     val errors: SharedFlow<String> = _errors.asSharedFlow()
+
+    // =========================================================================
+    // فاز ۱۱ - اجتماعی و کلن: state/رویدادهای real-time
+    // =========================================================================
+
+    // یک درخواست دوستی جدید دریافت شد (رویداد friend:request_received)
+    private val _friendRequestReceived = MutableSharedFlow<FriendRequestReceivedEvent>()
+    val friendRequestReceived: SharedFlow<FriendRequestReceivedEvent> = _friendRequestReceived.asSharedFlow()
+
+    // یکی از درخواست‌های دوستی ارسالی ما قبول/رد شد
+    private val _friendResponseEvent = MutableSharedFlow<FriendResponseEvent>()
+    val friendResponseEvent: SharedFlow<FriendResponseEvent> = _friendResponseEvent.asSharedFlow()
+
+    // دوست جدید (درخواست معکوس خودکار قبول شد - نگاه کن به friend.service.js)
+    private val _newFriendEvent = MutableSharedFlow<NewFriendEvent>()
+    val newFriendEvent: SharedFlow<NewFriendEvent> = _newFriendEvent.asSharedFlow()
+
+    // یک دوست ما رو مستقیم به یک room دعوت کرد (room:invite_received)
+    private val _roomInviteReceived = MutableSharedFlow<RoomInvite>()
+    val roomInviteReceived: SharedFlow<RoomInvite> = _roomInviteReceived.asSharedFlow()
+
+    // پیام چت خصوصی جدید (چه از طرف مقابل، چه echo خودمون از سرور)
+    private val _directMessageReceived = MutableSharedFlow<IncomingChatMessage>()
+    val directMessageReceived: SharedFlow<IncomingChatMessage> = _directMessageReceived.asSharedFlow()
+
+    // پیام چت کلن جدید (به همه‌ی اعضای آنلاین کلن پخش می‌شه، شامل خودِ فرستنده)
+    private val _clanMessageReceived = MutableSharedFlow<IncomingChatMessage>()
+    val clanMessageReceived: SharedFlow<IncomingChatMessage> = _clanMessageReceived.asSharedFlow()
+
+    // پیام چت داخل بازی - این یکی برخلاف دو تای بالا از قبل کاملاً resolve شده
+    // (displayName همراه خودشه)، پس مستقیم به‌عنوان domain.GameChatMessage امیت می‌شه.
+    private val _gameChatMessage = MutableSharedFlow<GameChatMessage>()
+    val gameChatMessage: SharedFlow<GameChatMessage> = _gameChatMessage.asSharedFlow()
 
     // Current room ID for reconnect
     private var currentRoomId: String? = null
@@ -265,6 +316,62 @@ class SocketManager(private val tokenManager: TokenManager) {
                 }
             }) ?: continuation.resumeWith(Result.success(null))
         }
+    }
+
+    // =========================================================================
+    // فاز ۱۱ - اجتماعی و کلن: Client → Server emissions
+    // =========================================================================
+
+    /** درخواست دوستی می‌فرسته. */
+    suspend fun sendFriendRequest(receiverId: String) {
+        ensureConnected()
+        suspendEmitAckOrThrow(SocketEvents.FRIEND_SEND_REQUEST, JSONObject().put("receiverId", receiverId))
+    }
+
+    /** به یک درخواست دوستی دریافتی پاسخ می‌ده. */
+    suspend fun respondFriendRequest(requestId: String, accept: Boolean) {
+        ensureConnected()
+        val data = JSONObject().put("requestId", requestId).put("accept", accept)
+        suspendEmitAckOrThrow(SocketEvents.FRIEND_RESPOND_REQUEST, data)
+    }
+
+    /**
+     * یک دوست آنلاین رو مستقیم به یک room دعوت می‌کنه.
+     * @return true اگه دوست همین الان آنلاین بود و دعوت واقعاً بهش تحویل داده شد.
+     */
+    suspend fun inviteFriendToRoom(friendUserId: String, roomId: String): Boolean {
+        ensureConnected()
+        val data = JSONObject().put("friendUserId", friendUserId).put("roomId", roomId)
+        return kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
+            socket?.emit(SocketEvents.ROOM_INVITE_FRIEND, data, Ack { args ->
+                val response = args.firstOrNull() as? JSONObject
+                val error = response?.optNullableString("error")
+                if (error != null) {
+                    continuation.resumeWith(Result.failure(Exception(error)))
+                } else {
+                    continuation.resumeWith(Result.success(response?.optBoolean("delivered", false) ?: false))
+                }
+            }) ?: continuation.resumeWith(Result.failure(Exception("Socket not initialized")))
+        }
+    }
+
+    /** پیام چت خصوصی می‌فرسته (فقط بین دوستان مجازه - بک‌اند enforce می‌کنه). */
+    suspend fun sendDirectMessage(receiverId: String, body: String) {
+        ensureConnected()
+        val data = JSONObject().put("receiverId", receiverId).put("body", body)
+        suspendEmitAckOrThrow(SocketEvents.CHAT_DIRECT_SEND, data)
+    }
+
+    /** پیام در چت کلن خودمون می‌فرسته (باید عضو یک کلن باشیم). */
+    suspend fun sendClanMessage(body: String) {
+        ensureConnected()
+        suspendEmitAckOrThrow(SocketEvents.CHAT_CLAN_SEND, JSONObject().put("body", body))
+    }
+
+    /** پیام چت داخل بازی می‌فرسته (باید همین الان تو یک room نشسته باشیم). */
+    suspend fun sendGameChatMessage(body: String) {
+        ensureConnected()
+        suspendEmitAckOrThrow(SocketEvents.CHAT_GAME_SEND, JSONObject().put("body", body))
     }
 
     // =========================================================================
@@ -463,7 +570,103 @@ class SocketManager(private val tokenManager: TokenManager) {
             currentRoomId = null
             currentSeat = -1
         }
+
+        // =====================================================================
+        // فاز ۱۱ - اجتماعی و کلن
+        // =====================================================================
+
+        s.on(SocketEvents.FRIEND_REQUEST_RECEIVED) { args ->
+            val data = args.firstOrNull() as? JSONObject ?: return@on
+            coroutineScopeEmit(
+                _friendRequestReceived,
+                FriendRequestReceivedEvent(
+                    requestId = data.optString("requestId"),
+                    fromUserId = data.optString("fromUserId"),
+                    fromUsername = data.optString("fromUsername"),
+                ),
+            )
+        }
+
+        s.on(SocketEvents.FRIEND_REQUEST_ACCEPTED) { args ->
+            val data = args.firstOrNull() as? JSONObject ?: return@on
+            coroutineScopeEmit(
+                _friendResponseEvent,
+                FriendResponseEvent(
+                    accepted = true,
+                    byUserId = data.optString("byUserId"),
+                    byUsername = data.optNullableString("byUsername"),
+                ),
+            )
+        }
+
+        s.on(SocketEvents.FRIEND_REQUEST_DECLINED) { args ->
+            val data = args.firstOrNull() as? JSONObject ?: return@on
+            coroutineScopeEmit(
+                _friendResponseEvent,
+                FriendResponseEvent(accepted = false, byUserId = data.optString("byUserId"), byUsername = null),
+            )
+        }
+
+        s.on(SocketEvents.FRIEND_NEW_FRIEND) { args ->
+            val data = args.firstOrNull() as? JSONObject ?: return@on
+            coroutineScopeEmit(
+                _newFriendEvent,
+                NewFriendEvent(
+                    friendUserId = data.optString("friendUserId"),
+                    friendUsername = data.optNullableString("friendUsername"),
+                ),
+            )
+        }
+
+        s.on(SocketEvents.ROOM_INVITE_RECEIVED) { args ->
+            val data = args.firstOrNull() as? JSONObject ?: return@on
+            coroutineScopeEmit(
+                _roomInviteReceived,
+                RoomInvite(
+                    roomId = data.optString("roomId"),
+                    inviteCode = data.optString("inviteCode"),
+                    mode = data.optString("mode"),
+                    fromUserId = data.optString("fromUserId"),
+                    fromDisplayName = data.optNullableString("fromDisplayName"),
+                    sentAt = data.optString("sentAt"),
+                ),
+            )
+        }
+
+        s.on(SocketEvents.CHAT_DIRECT_MESSAGE) { args ->
+            val data = args.firstOrNull() as? JSONObject ?: return@on
+            coroutineScopeEmit(_directMessageReceived, data.toIncomingChatMessage())
+        }
+
+        s.on(SocketEvents.CHAT_CLAN_MESSAGE) { args ->
+            val data = args.firstOrNull() as? JSONObject ?: return@on
+            coroutineScopeEmit(_clanMessageReceived, data.toIncomingChatMessage())
+        }
+
+        s.on(SocketEvents.CHAT_GAME_MESSAGE) { args ->
+            val data = args.firstOrNull() as? JSONObject ?: return@on
+            val senderId = data.optString("userId")
+            coroutineScopeEmit(
+                _gameChatMessage,
+                GameChatMessage(
+                    seat = data.optInt("seat", -1),
+                    userId = senderId,
+                    displayName = data.optNullableString("displayName"),
+                    body = data.optString("body"),
+                    createdAt = data.optString("createdAt"),
+                    isMine = senderId.isNotEmpty() && senderId == tokenManager.userId,
+                ),
+            )
+        }
     }
+
+    /** پیام خام DIRECT/CLAN رو (id, senderId, body, createdAt) از JSON پارس می‌کنه. */
+    private fun JSONObject.toIncomingChatMessage() = IncomingChatMessage(
+        id = optString("id"),
+        senderId = optString("senderId"),
+        body = optString("body"),
+        createdAt = optString("createdAt"),
+    )
 
     // =========================================================================
     // State parsing
@@ -581,6 +784,26 @@ class SocketManager(private val tokenManager: TokenManager) {
                     else -> {
                         continuation.resumeWith(Result.success(""))
                     }
+                }
+            }) ?: continuation.resumeWith(Result.failure(Exception("Socket not initialized")))
+        }
+    }
+
+    /**
+     * برای رویدادهایی که ack ساده‌ی {error?} برمی‌گردونن (بدون یک payload
+     * موفقیت خاص که کالر بهش نیاز داشته باشه؛ داده‌ی واقعی از طریق broadcast
+     * جدا - مثلاً chat:direct_message - می‌رسه، نه از خودِ ack). موفقیت = Unit،
+     * وجود کلید error در پاسخ = پرتاب Exception.
+     */
+    private suspend fun suspendEmitAckOrThrow(event: String, data: JSONObject) {
+        kotlinx.coroutines.suspendCancellableCoroutine<Unit> { continuation ->
+            socket?.emit(event, data, Ack { args ->
+                val response = args.firstOrNull() as? JSONObject
+                val error = response?.optNullableString("error")
+                if (error != null) {
+                    continuation.resumeWith(Result.failure(Exception(error)))
+                } else {
+                    continuation.resumeWith(Result.success(Unit))
                 }
             }) ?: continuation.resumeWith(Result.failure(Exception("Socket not initialized")))
         }

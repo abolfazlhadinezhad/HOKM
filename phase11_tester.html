@@ -1,0 +1,772 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8" />
+<title>تستر فاز ۱۱ حکم — دوستی / کلن / چت</title>
+<script src="https://cdn.jsdelivr.net/npm/socket.io-client@4.8.1/dist/socket.io.min.js"></script>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #171a21;
+    --panel-2: #1e222b;
+    --border: #2a2f3a;
+    --text: #e7e9ee;
+    --muted: #8b93a3;
+    --accent-a: #3b82f6;
+    --accent-b: #22c55e;
+    --danger: #f87171;
+    --warn: #facc15;
+    --mono: "Cascadia Code", "Consolas", ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Vazirmatn", "Segoe UI", Tahoma, sans-serif;
+    font-size: 14px;
+  }
+  header {
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    background: linear-gradient(180deg, #14171d, #0f1115);
+  }
+  header h1 { font-size: 16px; margin: 0; font-weight: 700; }
+  header .sub { color: var(--muted); font-size: 12px; }
+  .cols {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1px;
+    background: var(--border);
+  }
+  .col { background: var(--bg); padding: 14px; min-height: calc(100vh - 60px); }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin-bottom: 12px;
+  }
+  .card h2 {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+    margin: 0 0 10px 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .badge.online { background: rgba(34,197,94,0.15); color: var(--accent-b); }
+  .badge.offline { background: rgba(248,113,113,0.15); color: var(--danger); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  input, select, button, textarea {
+    font-family: inherit;
+    font-size: 13px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    color: var(--text);
+    padding: 7px 9px;
+  }
+  input, select, textarea { width: 100%; margin-bottom: 6px; }
+  input::placeholder, textarea::placeholder { color: #5b6270; }
+  button {
+    cursor: pointer;
+    background: var(--accent-a);
+    color: #fff;
+    border: none;
+    font-weight: 600;
+    transition: opacity 0.15s;
+  }
+  button:hover { opacity: 0.88; }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  button.secondary { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
+  button.danger { background: var(--danger); color: #1a1a1a; }
+  button.green { background: var(--accent-b); color: #08240f; }
+  button.small { padding: 4px 8px; font-size: 11px; border-radius: 6px; }
+  .row { display: flex; gap: 6px; align-items: center; }
+  .row > * { flex: 1; }
+  .row > button { flex: 0 0 auto; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .mono { font-family: var(--mono); font-size: 12px; word-break: break-all; }
+  .copyable {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--panel-2);
+    border: 1px dashed var(--border);
+    border-radius: 6px;
+    padding: 4px 8px;
+    cursor: pointer;
+    font-family: var(--mono);
+    font-size: 11px;
+  }
+  .copyable:hover { border-color: var(--accent-a); }
+  ul.list { list-style: none; margin: 0; padding: 0; max-height: 180px; overflow-y: auto; }
+  ul.list li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 4px;
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+  }
+  ul.list li:last-child { border-bottom: none; }
+  .log {
+    background: #090a0d;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px;
+    height: 230px;
+    overflow-y: auto;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    line-height: 1.55;
+  }
+  .log .line { padding: 2px 0; border-bottom: 1px dotted #1c2027; white-space: pre-wrap; word-break: break-word; }
+  .log .in { color: #7dd3fc; }
+  .log .out { color: #86efac; }
+  .log .err { color: var(--danger); }
+  .log .sys { color: var(--muted); }
+  .log .tag { opacity: 0.6; margin-left: 6px; }
+  .chat-box {
+    background: #090a0d;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px;
+    height: 140px;
+    overflow-y: auto;
+    margin-bottom: 6px;
+  }
+  .chat-msg { font-size: 12px; margin-bottom: 4px; }
+  .chat-msg .who { color: var(--accent-a); font-weight: 700; }
+  .chat-msg.mine .who { color: var(--accent-b); }
+  .tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+  .tabs button { flex: 1; }
+  .tabs button.active { background: var(--accent-a); }
+  .tabs button:not(.active) { background: var(--panel-2); color: var(--muted); }
+  .hidden { display: none !important; }
+  .toast {
+    position: fixed;
+    bottom: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: var(--panel-2);
+    border: 1px solid var(--accent-a);
+    padding: 10px 16px;
+    border-radius: 10px;
+    font-size: 13px;
+    z-index: 999;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.4);
+    max-width: 80%;
+  }
+  .toast.err { border-color: var(--danger); }
+  .field-label { font-size: 11px; color: var(--muted); margin-bottom: 3px; display: block; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🃏 تستر فاز ۱۱ — دوستی / کلن / چت / دعوت</h1>
+  <span class="sub">دو کاربر مستقل، هر کدوم اتصال REST + Socket.IO جدا به بک‌اند محلی</span>
+</header>
+
+<div class="cols">
+  <div class="col" id="col-A"></div>
+  <div class="col" id="col-B"></div>
+</div>
+
+<script>
+const PANEL_TEMPLATE = (side) => `
+  <div class="card">
+    <h2>اتصال (${side})
+      <span class="badge offline" id="${side}-status"><span class="dot"></span> آفلاین</span>
+    </h2>
+    <label class="field-label">آدرس سرور (base URL)</label>
+    <input id="${side}-baseUrl" value="http://localhost:3000" />
+    <div class="grid2">
+      <div>
+        <label class="field-label">شناسه کاربر تست (userId دلخواه)</label>
+        <input id="${side}-userId" placeholder="مثلاً test-ali" value="${side === 'A' ? 'test-user-alpha' : 'test-user-beta'}" />
+      </div>
+      <div>
+        <label class="field-label">نام نمایشی</label>
+        <input id="${side}-displayName" placeholder="مثلاً علی" value="${side === 'A' ? 'کاربر آلفا' : 'کاربر بتا'}" />
+      </div>
+    </div>
+    <button id="${side}-loginBtn" style="width:100%">ورود خودکار (بدون OTP) + اتصال سوکت</button>
+    <div class="muted" style="margin-top:8px">
+      شناسه واقعی (userId) بعد از ورود اینجا نشون داده می‌شه — کپیش کن و تو پنل کاربر دیگه به‌عنوان «شناسه دوست» بچسبون:
+    </div>
+    <div class="copyable" id="${side}-myIdBox" style="margin-top:6px">— هنوز وارد نشدی —</div>
+  </div>
+
+  <div class="card ${side}-authed hidden">
+    <h2>دوستی</h2>
+    <label class="field-label">userId کاربر مقابل</label>
+    <div class="row">
+      <input id="${side}-friendTargetId" placeholder="userId دوست" />
+      <button id="${side}-sendFriendReqBtn" class="small">ارسال درخواست</button>
+    </div>
+    <label class="field-label" style="margin-top:6px">درخواست‌های ورودی</label>
+    <ul class="list" id="${side}-incomingRequests"><li class="muted">چیزی نیست</li></ul>
+    <label class="field-label" style="margin-top:6px">لیست دوستان</label>
+    <ul class="list" id="${side}-friendsList"><li class="muted">چیزی نیست</li></ul>
+    <button class="secondary small" id="${side}-refreshFriendsBtn" style="margin-top:6px">↻ رفرش لیست‌ها</button>
+  </div>
+
+  <div class="card ${side}-authed hidden">
+    <h2>کلن</h2>
+    <div id="${side}-noClanBox">
+      <div class="row">
+        <input id="${side}-clanName" placeholder="نام کلن" />
+        <input id="${side}-clanTag" placeholder="تگ (مثلاً HKM)" style="flex:0 0 90px" />
+      </div>
+      <button id="${side}-createClanBtn" class="small">ساخت کلن</button>
+      <div class="row" style="margin-top:6px">
+        <input id="${side}-clanSearch" placeholder="جستجوی کلن با نام..." />
+        <button id="${side}-searchClanBtn" class="small secondary">جستجو</button>
+      </div>
+      <ul class="list" id="${side}-clanSearchResults"></ul>
+    </div>
+    <div id="${side}-hasClanBox" class="hidden">
+      <div class="mono" id="${side}-myClanInfo"></div>
+      <label class="field-label" style="margin-top:6px">اعضا</label>
+      <ul class="list" id="${side}-clanMembers"></ul>
+      <div class="row" style="margin-top:6px">
+        <button id="${side}-leaveClanBtn" class="small danger">خروج از کلن</button>
+        <button id="${side}-refreshClanBtn" class="small secondary">↻ رفرش</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card ${side}-authed hidden">
+    <h2>چت</h2>
+    <div class="tabs">
+      <button data-tab="direct" class="chat-tab active" id="${side}-tab-direct">خصوصی</button>
+      <button data-tab="clan" class="chat-tab" id="${side}-tab-clan">کلن</button>
+      <button data-tab="game" class="chat-tab" id="${side}-tab-game">بازی (شبیه‌سازی room)</button>
+    </div>
+
+    <div id="${side}-pane-direct">
+      <input id="${side}-directPeerId" placeholder="userId طرف مقابل مکالمه" />
+      <div class="chat-box" id="${side}-directChatBox"></div>
+      <div class="row">
+        <input id="${side}-directMsgInput" placeholder="پیام..." />
+        <button id="${side}-directSendBtn" class="small">ارسال</button>
+      </div>
+    </div>
+
+    <div id="${side}-pane-clan" class="hidden">
+      <div class="chat-box" id="${side}-clanChatBox"></div>
+      <div class="row">
+        <input id="${side}-clanMsgInput" placeholder="پیام کلن... (باید عضو کلن باشی)" />
+        <button id="${side}-clanSendBtn" class="small">ارسال</button>
+      </div>
+    </div>
+
+    <div id="${side}-pane-game" class="hidden">
+      <div class="muted" style="margin-bottom:6px">برای تست چت داخل بازی باید هر دو کاربر با room:join وارد یک room بشن (بخش پایین).</div>
+      <div class="row">
+        <input id="${side}-roomIdOrCode" placeholder="roomId یا inviteCode برای پیوستن" />
+        <button id="${side}-joinRoomBtn" class="small secondary">پیوستن به room</button>
+      </div>
+      <div class="row">
+        <button id="${side}-createRoomBtn" class="small secondary">ساخت room جدید (CASUAL)</button>
+      </div>
+      <div class="mono" id="${side}-roomInfo" style="margin:6px 0"></div>
+      <div class="chat-box" id="${side}-gameChatBox"></div>
+      <div class="row">
+        <input id="${side}-gameMsgInput" placeholder="پیام داخل بازی..." />
+        <button id="${side}-gameSendBtn" class="small">ارسال</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card ${side}-authed hidden">
+    <h2>دعوت مستقیم به room</h2>
+    <div class="row">
+      <input id="${side}-inviteFriendId" placeholder="userId دوستی که می‌خوای دعوت کنی" />
+      <button id="${side}-inviteFriendBtn" class="small">دعوت به room فعلی</button>
+    </div>
+    <div class="muted">نیازمنده که همین الان تو یک room ای (بخش «بازی» بالا) و طرف مقابل هم آنلاین باشه.</div>
+  </div>
+
+  <div class="card">
+    <h2>لاگ رویدادها (${side})</h2>
+    <div class="log" id="${side}-log"></div>
+  </div>
+`;
+
+document.getElementById('col-A').innerHTML = PANEL_TEMPLATE('A');
+document.getElementById('col-B').innerHTML = PANEL_TEMPLATE('B');
+
+// ============================================================================
+// State per side
+// ============================================================================
+const state = {
+  A: { socket: null, token: null, userId: null, displayName: null, clanId: null, roomId: null },
+  B: { socket: null, token: null, userId: null, displayName: null, clanId: null, roomId: null },
+};
+
+function $(side, id) { return document.getElementById(`${side}-${id}`); }
+
+function log(side, type, label, payload) {
+  const el = $(side, 'log');
+  const line = document.createElement('div');
+  line.className = 'line ' + type;
+  const time = new Date().toLocaleTimeString('fa-IR');
+  const payloadStr = payload !== undefined ? ' ' + JSON.stringify(payload) : '';
+  line.textContent = `[${time}] ${label}${payloadStr}`;
+  el.appendChild(line);
+  el.scrollTop = el.scrollHeight;
+}
+
+function toast(msg, isErr) {
+  const t = document.createElement('div');
+  t.className = 'toast' + (isErr ? ' err' : '');
+  t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 3200);
+}
+
+async function apiCall(side, method, path, body) {
+  const s = state[side];
+  const url = $(side, 'baseUrl').value.replace(/\/$/, '') + path;
+  const opts = {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+  };
+  if (s.token) opts.headers['Authorization'] = `Bearer ${s.token}`;
+  if (body !== undefined) opts.body = JSON.stringify(body);
+
+  log(side, 'out', `→ ${method} ${path}`, body);
+  const res = await fetch(url, opts);
+  let data = null;
+  try { data = await res.json(); } catch (e) { /* 204 no content etc */ }
+
+  if (!res.ok) {
+    log(side, 'err', `✗ ${method} ${path} (${res.status})`, data);
+    throw new Error((data && data.error) || `HTTP ${res.status}`);
+  }
+  log(side, 'in', `← ${method} ${path} (${res.status})`, data);
+  return data;
+}
+
+// ============================================================================
+// Login (dev test-token) + Socket connect
+// ============================================================================
+function wireLogin(side) {
+  $(side, 'loginBtn').addEventListener('click', async () => {
+    const userId = $(side, 'userId').value.trim();
+    const displayName = $(side, 'displayName').value.trim();
+    if (!userId) { toast('یه userId وارد کن', true); return; }
+
+    try {
+      $(side, 'loginBtn').disabled = true;
+      $(side, 'loginBtn').textContent = 'در حال ورود...';
+      const data = await apiCall(side, 'POST', '/api/auth/test-token', { userId, displayName });
+      state[side].token = data.token;
+      state[side].userId = data.user.id;
+      state[side].displayName = data.user.username;
+
+      $(side, 'myIdBox').textContent = data.user.id;
+      $(side, 'myIdBox').title = 'کلیک کن تا کپی بشه';
+      $(side, 'myIdBox').onclick = () => {
+        navigator.clipboard.writeText(data.user.id);
+        toast('کپی شد: ' + data.user.id);
+      };
+
+      document.querySelectorAll(`.${side}-authed`).forEach(el => el.classList.remove('hidden'));
+      connectSocket(side);
+      refreshFriends(side);
+      refreshMyClan(side);
+    } catch (err) {
+      toast('خطا در ورود: ' + err.message, true);
+    } finally {
+      $(side, 'loginBtn').disabled = false;
+      $(side, 'loginBtn').textContent = 'ورود خودکار (بدون OTP) + اتصال سوکت';
+    }
+  });
+}
+
+function connectSocket(side) {
+  const s = state[side];
+  const baseUrl = $(side, 'baseUrl').value.replace(/\/$/, '');
+  if (s.socket) { s.socket.disconnect(); }
+
+  const socket = io(baseUrl, { auth: { token: s.token }, transports: ['websocket', 'polling'] });
+  s.socket = socket;
+
+  socket.on('connect', () => {
+    $(side, 'status').className = 'badge online';
+    $(side, 'status').innerHTML = '<span class="dot"></span> آنلاین';
+    log(side, 'sys', '✓ سوکت وصل شد');
+  });
+
+  socket.on('disconnect', () => {
+    $(side, 'status').className = 'badge offline';
+    $(side, 'status').innerHTML = '<span class="dot"></span> آفلاین';
+    log(side, 'sys', '✗ سوکت قطع شد');
+  });
+
+  socket.on('connect_error', (err) => {
+    log(side, 'err', 'خطای اتصال سوکت', err.message);
+    toast(`(${side}) خطای اتصال سوکت: ${err.message}`, true);
+  });
+
+  socket.on('error', (payload) => log(side, 'err', 'server error', payload));
+
+  // ---- Friend real-time events ----
+  socket.on('friend:request_received', (data) => {
+    log(side, 'in', '📩 friend:request_received', data);
+    toast(`(${side}) درخواست دوستی جدید از ${data.fromUsername || data.fromUserId}`);
+    refreshFriends(side);
+  });
+  socket.on('friend:request_accepted', (data) => {
+    log(side, 'in', '✅ friend:request_accepted', data);
+    toast(`(${side}) ${data.byUsername || data.byUserId} درخواستت رو قبول کرد`);
+    refreshFriends(side);
+  });
+  socket.on('friend:request_declined', (data) => {
+    log(side, 'in', '🚫 friend:request_declined', data);
+    refreshFriends(side);
+  });
+  socket.on('friend:new_friend', (data) => {
+    log(side, 'in', '🤝 friend:new_friend', data);
+    toast(`(${side}) دوستی جدید اضافه شد`);
+    refreshFriends(side);
+  });
+
+  // ---- Room invite ----
+  socket.on('room:invite_received', (data) => {
+    log(side, 'in', '🎮 room:invite_received', data);
+    toast(`(${side}) دعوت به room از ${data.fromDisplayName || data.fromUserId} — کد: ${data.inviteCode}`);
+    if (confirm(`(${side}) ${data.fromDisplayName || 'یک دوست'} تو رو به room دعوت کرد.\nقبول می‌کنی و می‌پیوندی؟`)) {
+      joinRoomByCode(side, data.inviteCode);
+    }
+  });
+
+  // ---- Chat ----
+  socket.on('chat:direct_message', (msg) => {
+    log(side, 'in', '💬 chat:direct_message', msg);
+    const peer = $(side, 'directPeerId').value.trim();
+    if (peer && msg.senderId === peer) appendChatMsg(side, 'direct', msg.body, false, 'طرف مقابل');
+  });
+  socket.on('chat:clan_message', (msg) => {
+    log(side, 'in', '💬 chat:clan_message', msg);
+    const mine = msg.senderId === s.userId;
+    appendChatMsg(side, 'clan', msg.body, mine, mine ? 'من' : msg.senderId);
+  });
+  socket.on('chat:game_message', (msg) => {
+    log(side, 'in', '💬 chat:game_message', msg);
+    const mine = msg.userId === s.userId;
+    appendChatMsg(side, 'game', msg.body, mine, mine ? 'من' : (msg.displayName || msg.userId));
+  });
+
+  // ---- Room state (minimal, for game-chat testing) ----
+  socket.on('room:state', (data) => {
+    log(side, 'in', '🏠 room:state', data);
+    if (data && data.roomId) {
+      state[side].roomId = data.roomId;
+      $(side, 'roomInfo').textContent = `roomId: ${data.roomId} | inviteCode: ${data.inviteCode || '-'} | صندلی تو: ${data.yourSeat}`;
+    }
+  });
+}
+
+// ============================================================================
+// Friends
+// ============================================================================
+function appendListItem(ul, text, buttons) {
+  const li = document.createElement('li');
+  const span = document.createElement('span');
+  span.textContent = text;
+  li.appendChild(span);
+  if (buttons && buttons.length) {
+    const wrap = document.createElement('span');
+    wrap.style.display = 'flex';
+    wrap.style.gap = '4px';
+    buttons.forEach(b => wrap.appendChild(b));
+    li.appendChild(wrap);
+  }
+  ul.appendChild(li);
+}
+
+async function refreshFriends(side) {
+  try {
+    const [{ friends }, { requests: incoming }] = await Promise.all([
+      apiCall(side, 'GET', '/api/friends'),
+      apiCall(side, 'GET', '/api/friends/requests/incoming'),
+    ]);
+
+    const friendsUl = $(side, 'friendsList');
+    friendsUl.innerHTML = '';
+    if (!friends.length) appendListItem(friendsUl, 'دوستی ثبت نشده');
+    friends.forEach(f => {
+      const removeBtn = document.createElement('button');
+      removeBtn.className = 'small danger';
+      removeBtn.textContent = 'حذف';
+      removeBtn.onclick = async () => {
+        try {
+          await apiCall(side, 'DELETE', `/api/friends/${f.userId || f.id}`);
+          refreshFriends(side);
+        } catch (e) { toast(e.message, true); }
+      };
+      appendListItem(friendsUl, f.username || f.userId || f.id, [removeBtn]);
+    });
+
+    const incomingUl = $(side, 'incomingRequests');
+    incomingUl.innerHTML = '';
+    if (!incoming.length) appendListItem(incomingUl, 'درخواستی نیست');
+    incoming.forEach(r => {
+      const acceptBtn = document.createElement('button');
+      acceptBtn.className = 'small green';
+      acceptBtn.textContent = 'قبول';
+      acceptBtn.onclick = async () => {
+        try {
+          await apiCall(side, 'POST', `/api/friends/requests/${r.id}/accept`);
+          refreshFriends(side);
+        } catch (e) { toast(e.message, true); }
+      };
+      const declineBtn = document.createElement('button');
+      declineBtn.className = 'small secondary';
+      declineBtn.textContent = 'رد';
+      declineBtn.onclick = async () => {
+        try {
+          await apiCall(side, 'POST', `/api/friends/requests/${r.id}/decline`);
+          refreshFriends(side);
+        } catch (e) { toast(e.message, true); }
+      };
+      appendListItem(incomingUl, `از: ${r.sender ? r.sender.username : r.senderId}`, [acceptBtn, declineBtn]);
+    });
+  } catch (err) {
+    toast('خطا در گرفتن لیست دوستان: ' + err.message, true);
+  }
+}
+
+function wireFriends(side) {
+  $(side, 'sendFriendReqBtn').addEventListener('click', async () => {
+    const receiverId = $(side, 'friendTargetId').value.trim();
+    if (!receiverId) { toast('userId دوست رو وارد کن', true); return; }
+    try {
+      await apiCall(side, 'POST', '/api/friends/requests', { receiverId });
+      toast('درخواست دوستی ارسال شد');
+      refreshFriends(side);
+    } catch (err) { toast(err.message, true); }
+  });
+  $(side, 'refreshFriendsBtn').addEventListener('click', () => refreshFriends(side));
+}
+
+// ============================================================================
+// Clan
+// ============================================================================
+async function refreshMyClan(side) {
+  try {
+    const data = await apiCall(side, 'GET', '/api/clans/me');
+    if (!data || !data.clan) {
+      state[side].clanId = null;
+      $(side, 'noClanBox').classList.remove('hidden');
+      $(side, 'hasClanBox').classList.add('hidden');
+      return;
+    }
+    state[side].clanId = data.clan.id;
+    $(side, 'noClanBox').classList.add('hidden');
+    $(side, 'hasClanBox').classList.remove('hidden');
+    $(side, 'myClanInfo').textContent = `${data.clan.name} [${data.clan.tag}] — نقش تو: ${data.myRole || data.clan.myRole || '?'}`;
+
+    const details = await apiCall(side, 'GET', `/api/clans/${data.clan.id}`);
+    const membersUl = $(side, 'clanMembers');
+    membersUl.innerHTML = '';
+    (details.clan ? details.clan.members : details.members || []).forEach(m => {
+      appendListItem(membersUl, `${m.user ? m.user.username : m.userId} — ${m.role}`);
+    });
+  } catch (err) {
+    // اگه مسیر /api/clans/me موقتاً چیزی نداشت مشکلی نیست
+    $(side, 'noClanBox').classList.remove('hidden');
+    $(side, 'hasClanBox').classList.add('hidden');
+  }
+}
+
+function wireClan(side) {
+  $(side, 'createClanBtn').addEventListener('click', async () => {
+    const name = $(side, 'clanName').value.trim();
+    const tag = $(side, 'clanTag').value.trim();
+    if (!name || !tag) { toast('نام و تگ کلن رو وارد کن', true); return; }
+    try {
+      await apiCall(side, 'POST', '/api/clans', { name, tag });
+      toast('کلن ساخته شد');
+      refreshMyClan(side);
+    } catch (err) { toast(err.message, true); }
+  });
+
+  $(side, 'searchClanBtn').addEventListener('click', async () => {
+    const q = $(side, 'clanSearch').value.trim();
+    try {
+      const data = await apiCall(side, 'GET', `/api/clans/search?q=${encodeURIComponent(q)}`);
+      const ul = $(side, 'clanSearchResults');
+      ul.innerHTML = '';
+      (data.clans || []).forEach(c => {
+        const joinBtn = document.createElement('button');
+        joinBtn.className = 'small';
+        joinBtn.textContent = 'عضویت';
+        joinBtn.onclick = async () => {
+          try {
+            await apiCall(side, 'POST', `/api/clans/${c.id}/join`);
+            toast('عضو کلن شدی');
+            refreshMyClan(side);
+          } catch (e) { toast(e.message, true); }
+        };
+        appendListItem(ul, `${c.name} [${c.tag}]`, [joinBtn]);
+      });
+    } catch (err) { toast(err.message, true); }
+  });
+
+  $(side, 'leaveClanBtn').addEventListener('click', async () => {
+    try {
+      await apiCall(side, 'POST', '/api/clans/leave');
+      toast('از کلن خارج شدی');
+      refreshMyClan(side);
+    } catch (err) { toast(err.message, true); }
+  });
+
+  $(side, 'refreshClanBtn').addEventListener('click', () => refreshMyClan(side));
+}
+
+// ============================================================================
+// Chat (direct / clan / game)
+// ============================================================================
+function appendChatMsg(side, pane, body, mine, who) {
+  const box = $(side, pane + 'ChatBox');
+  const div = document.createElement('div');
+  div.className = 'chat-msg' + (mine ? ' mine' : '');
+  div.innerHTML = `<span class="who">${who}:</span> ${escapeHtml(body)}`;
+  box.appendChild(div);
+  box.scrollTop = box.scrollHeight;
+}
+
+function escapeHtml(str) {
+  const d = document.createElement('div');
+  d.textContent = str;
+  return d.innerHTML;
+}
+
+function wireChatTabs(side) {
+  const tabs = ['direct', 'clan', 'game'];
+  tabs.forEach(t => {
+    $(side, 'tab-' + t).addEventListener('click', () => {
+      tabs.forEach(o => {
+        $(side, 'tab-' + o).classList.toggle('active', o === t);
+        $(side, 'pane-' + o).classList.toggle('hidden', o !== t);
+      });
+    });
+  });
+}
+
+function wireChatSend(side) {
+  $(side, 'directSendBtn').addEventListener('click', () => {
+    const receiverId = $(side, 'directPeerId').value.trim();
+    const body = $(side, 'directMsgInput').value.trim();
+    if (!receiverId || !body) { toast('userId طرف مقابل و متن پیام لازمه', true); return; }
+    state[side].socket.emit('chat:direct_send', { receiverId, body }, (ack) => {
+      log(side, ack && ack.error ? 'err' : 'in', 'ack chat:direct_send', ack);
+      if (ack && ack.error) { toast(ack.error, true); return; }
+      appendChatMsg(side, 'direct', body, true, 'من');
+      $(side, 'directMsgInput').value = '';
+    });
+  });
+
+  $(side, 'clanSendBtn').addEventListener('click', () => {
+    const body = $(side, 'clanMsgInput').value.trim();
+    if (!body) return;
+    state[side].socket.emit('chat:clan_send', { body }, (ack) => {
+      log(side, ack && ack.error ? 'err' : 'in', 'ack chat:clan_send', ack);
+      if (ack && ack.error) { toast(ack.error, true); return; }
+      // پیام از سرور دوباره به همه (شامل خودمون) پخش می‌شه، پس اینجا echo محلی نمی‌زنیم
+      $(side, 'clanMsgInput').value = '';
+    });
+  });
+
+  $(side, 'gameSendBtn').addEventListener('click', () => {
+    const body = $(side, 'gameMsgInput').value.trim();
+    if (!body) return;
+    state[side].socket.emit('chat:game_send', { body }, (ack) => {
+      log(side, ack && ack.error ? 'err' : 'in', 'ack chat:game_send', ack);
+      if (ack && ack.error) { toast(ack.error, true); return; }
+      $(side, 'gameMsgInput').value = '';
+    });
+  });
+}
+
+// ============================================================================
+// Room (minimal, only enough to test game chat + invites)
+// ============================================================================
+function joinRoomByCode(side, inviteCode) {
+  state[side].socket.emit('room:join', { inviteCode }, (ack) => {
+    log(side, ack && ack.error ? 'err' : 'in', 'ack room:join', ack);
+    if (ack && ack.error) { toast(ack.error, true); return; }
+    toast('وارد room شدی');
+  });
+}
+
+function wireRoom(side) {
+  $(side, 'createRoomBtn').addEventListener('click', () => {
+    state[side].socket.emit('room:create', { mode: 'CASUAL' }, (ack) => {
+      log(side, ack && ack.error ? 'err' : 'in', 'ack room:create', ack);
+      if (ack && ack.error) { toast(ack.error, true); return; }
+      toast('room ساخته شد، کد: ' + (ack.inviteCode || ack.room?.inviteCode));
+    });
+  });
+
+  $(side, 'joinRoomBtn').addEventListener('click', () => {
+    const val = $(side, 'roomIdOrCode').value.trim();
+    if (!val) { toast('roomId یا inviteCode رو وارد کن', true); return; }
+    const payload = val.length <= 8 ? { inviteCode: val } : { roomId: val };
+    state[side].socket.emit('room:join', payload, (ack) => {
+      log(side, ack && ack.error ? 'err' : 'in', 'ack room:join', ack);
+      if (ack && ack.error) { toast(ack.error, true); return; }
+      toast('وارد room شدی');
+    });
+  });
+
+  $(side, 'inviteFriendBtn').addEventListener('click', () => {
+    const friendUserId = $(side, 'inviteFriendId').value.trim();
+    const roomId = state[side].roomId;
+    if (!friendUserId) { toast('userId دوست رو وارد کن', true); return; }
+    if (!roomId) { toast('اول باید تو یک room باشی (بخش بازی)', true); return; }
+    state[side].socket.emit('room:invite_friend', { friendUserId, roomId }, (ack) => {
+      log(side, ack && ack.error ? 'err' : 'in', 'ack room:invite_friend', ack);
+      if (ack && ack.error) { toast(ack.error, true); return; }
+      toast(ack.delivered ? 'دعوت رسید (طرف آنلاینه)' : 'دعوت ارسال شد ولی طرف آفلاینه');
+    });
+  });
+}
+
+// ============================================================================
+// Wire everything for both sides
+// ============================================================================
+['A', 'B'].forEach(side => {
+  wireLogin(side);
+  wireFriends(side);
+  wireClan(side);
+  wireChatTabs(side);
+  wireChatSend(side);
+  wireRoom(side);
+});
+</script>
+</body>
+</html>

@@ -39,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -270,7 +271,7 @@ private fun DailyRewardCard(status: DailyRewardStatus?, isClaiming: Boolean, onC
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
             .background(
-                if (claimed) Color.White.copy(alpha = 0.04f)
+                if (claimed) SolidColor(Color.White.copy(alpha = 0.04f))
                 else Brush.linearGradient(colors = listOf(Color(0xFFF59E0B), Color(0xFFD97706))),
             )
             .padding(vertical = 16.dp, horizontal = 18.dp),

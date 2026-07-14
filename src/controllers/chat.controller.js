@@ -5,6 +5,7 @@
 // پیام‌های قبلی رو ببینه، قبل از این‌که سوکت به‌روزرسانی‌های جدید رو استریم کنه.
 
 const chatService = require('../services/chat.service');
+const clanService = require('../services/clan.service');
 
 /**
  * GET /api/chat/direct/:otherUserId?limit=&before=
@@ -42,6 +43,15 @@ async function listRecentConversationsHandler(req, res, next) {
  */
 async function getClanHistoryHandler(req, res, next) {
   try {
+    // چت کلن خصوصیه - فقط عضو همون کلن حق خوندن تاریخچه رو داره. همون قیدی
+    // که سمت سوکت (sendClanMessage) رعایت می‌شه، اینجا هم برای مسیر خواندن
+    // باید اعمال بشه، وگرنه هر کاربر لاگین‌شده‌ای با دونستن clanId می‌تونست
+    // چت خصوصی هر کلنی رو بخونه.
+    const membership = await clanService.getMyClan({ userId: req.user.id });
+    if (!membership || membership.id !== req.params.clanId) {
+      return res.status(403).json({ error: 'عضو این کلن نیستی' });
+    }
+
     const limit = parseInt(req.query.limit, 10) || undefined;
     const messages = await chatService.getClanHistory({
       clanId: req.params.clanId,

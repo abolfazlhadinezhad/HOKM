@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.hokm.platform.HokmApp
 import com.hokm.platform.domain.RankSummary
+import com.hokm.platform.domain.RoomInvite
 import com.hokm.platform.domain.User
 import com.hokm.platform.domain.WalletSummary
 import kotlinx.coroutines.launch
@@ -40,6 +41,55 @@ class MenuViewModel(application: Application) : AndroidViewModel(application) {
     // این درخواست عمداً بی‌سروصدا نادیده گرفته می‌شه؛ نبودش نباید کل منو رو خراب کنه.
     var wallet by mutableStateOf<WalletSummary?>(null)
         private set
+
+    // =========================================================================
+    // فاز ۱۱ - دعوت مستقیم دوست به یک room (room:invite_received). چون منو
+    // معمولاً «صفحه‌ی خونه»ایه که کاربر بینشون ناوبری می‌کنه بهش برمی‌گرده، این
+    // listener اینجا نگه داشته می‌شه (نه یک listener کاملاً global که کل عمر
+    // اپ رو پوشش بده). دعوت‌هایی که درست همین لحظه (وقتی کاربر تو یک صفحه‌ی
+    // دیگه‌ست) می‌رسن، فعلاً از دست می‌رن - محدودیت شناخته‌شده.
+    // =========================================================================
+
+    var pendingInvite by mutableStateOf<RoomInvite?>(null)
+        private set
+
+    var isJoiningInvite by mutableStateOf(false)
+        private set
+
+    private var inviteListenerStarted = false
+
+    fun startListeningForInvites() {
+        socketManager.connect()
+        if (inviteListenerStarted) return
+        inviteListenerStarted = true
+        viewModelScope.launch {
+            socketManager.roomInviteReceived.collect { invite ->
+                pendingInvite = invite
+            }
+        }
+    }
+
+    fun dismissInvite() {
+        pendingInvite = null
+    }
+
+    /** دعوت رو با همون inviteCode داخلش قبول می‌کنه - دقیقاً مثل وارد کردن دستی کد. */
+    fun acceptInvite(onSuccess: (String) -> Unit) {
+        val invite = pendingInvite ?: return
+        viewModelScope.launch {
+            isJoiningInvite = true
+            errorMessage = null
+            try {
+                val roomId = socketManager.joinRoom(inviteCode = invite.inviteCode)
+                pendingInvite = null
+                onSuccess(roomId)
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "خطا در پیوستن به دعوت"
+            } finally {
+                isJoiningInvite = false
+            }
+        }
+    }
 
     fun loadUser() {
         viewModelScope.launch {

@@ -25,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -43,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hokm.platform.domain.Suit
+import com.hokm.platform.ui.chat.GameChatFab
 
 @Composable
 fun GameScreen(
@@ -169,6 +171,15 @@ fun GameScreen(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .padding(end = 8.dp),
+                )
+
+                // دکمه‌ی شناور چت داخل بازی (chat:game_send) - گوشه‌ی بالا-چپ میز که با
+                // هیچ‌کدوم از صندلی‌ها/کارت‌های وسط میز تداخل نداره.
+                GameChatFab(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(top = 4.dp, start = 4.dp)
+                        .size(44.dp),
                 )
 
                 // وسط میز: کارت‌های دست جاری

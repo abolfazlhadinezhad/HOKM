@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Diamond
 import androidx.compose.material.icons.filled.EmojiEvents
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hokm.platform.domain.QueueType
 import com.hokm.platform.domain.RankSummary
@@ -78,6 +80,9 @@ fun MenuScreen(
     onNavigateToRank: () -> Unit,
     onNavigateToWallet: () -> Unit,
     onNavigateToShop: () -> Unit,
+    onNavigateToFriends: () -> Unit,
+    onNavigateToClan: () -> Unit,
+    onNavigateToMessages: () -> Unit,
     onLogout: () -> Unit,
     viewModel: MenuViewModel = viewModel(),
 ) {
@@ -88,11 +93,14 @@ fun MenuScreen(
         viewModel.loadUser()
         viewModel.loadRankSummary()
         viewModel.loadWallet()
+        // شروع گوش‌دادن به دعوت‌های مستقیم room:invite_received (فاز ۱۱) - قبلاً این
+        // تابع هیچ‌جا صدا زده نمی‌شد، پس دعوت‌های دوستان هیچ‌وقت به کاربر نمی‌رسید.
+        viewModel.startListeningForInvites()
     }
 
     // موجودی رو هر بار که منو دوباره resume می‌شه (مثلاً برگشت از شاپ/کیف‌پول بعد از
     // خرید یا claim جایزه‌ی روزانه) تازه کن، نه فقط یک‌بار موقع ورود اول به منو.
-    val lifecycleOwner = LocalLifecycleOwner.current
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     val latestViewModel by rememberUpdatedState(viewModel)
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -163,6 +171,14 @@ fun MenuScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             ShopAccessCard(onClick = onNavigateToShop)
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            SocialAccessRow(
+                onNavigateToFriends = onNavigateToFriends,
+                onNavigateToClan = onNavigateToClan,
+                onNavigateToMessages = onNavigateToMessages,
+            )
 
             Spacer(modifier = Modifier.height(20.dp))
 
@@ -243,6 +259,23 @@ fun MenuScreen(
                 },
             )
         }
+
+        // دعوت مستقیم یک دوست به room (فاز ۱۱ - room:invite_received). mode رو از
+        // خودِ invite می‌خونیم چون acceptInvite با موفقیت pendingInvite رو null
+        // می‌کنه و فقط roomId رو به onSuccess می‌ده.
+        viewModel.pendingInvite?.let { invite ->
+            InviteReceivedDialog(
+                fromDisplayName = invite.fromDisplayName ?: "یک دوست",
+                isJoining = viewModel.isJoiningInvite,
+                onAccept = {
+                    val mode = invite.mode
+                    viewModel.acceptInvite { roomId ->
+                        onNavigateToRoom(roomId, mode)
+                    }
+                },
+                onDismiss = { viewModel.dismissInvite() },
+            )
+        }
     }
 }
 
@@ -319,6 +352,86 @@ private fun BotDifficultyDialog(onDismiss: () -> Unit, onSelect: (String) -> Uni
 
             TextButton(onClick = onDismiss) {
                 Text(text = "انصراف", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+/**
+ * دعوت مستقیم یک دوست به room (رویداد سوکت room:invite_received، فاز ۱۱).
+ * تا وقتی کاربر قبول/رد نکنه یا دیالوگ رو نبنده، همینجا می‌مونه.
+ */
+@Composable
+private fun InviteReceivedDialog(
+    fromDisplayName: String,
+    isJoining: Boolean,
+    onAccept: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = { if (!isJoining) onDismiss() }) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(Dark800)
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.Chat,
+                contentDescription = null,
+                tint = Blue500,
+                modifier = Modifier.size(32.dp),
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "دعوت به بازی",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onBackground,
+                fontWeight = FontWeight.Bold,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "$fromDisplayName تو رو به یک اتاق دعوت کرد",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(20.dp))
+
+            Row(modifier = Modifier.fillMaxWidth()) {
+                TextButton(
+                    onClick = onDismiss,
+                    enabled = !isJoining,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(text = "رد کردن", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Card(
+                    onClick = onAccept,
+                    enabled = !isJoining,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = Blue500),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (isJoining) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = Color.White,
+                            )
+                        } else {
+                            Text(text = "پیوستن", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
             }
         }
     }
@@ -686,7 +799,63 @@ private fun ShopAccessCard(onClick: () -> Unit) {
     }
 }
 
-/** بازی سریع تک‌نفره در برابر ۳ ربات - بدون نیاز به دعوت کردن کسی. */
+/** دسترسی سریع به دوستان، کلن و پیام‌های خصوصی - سه دکمه‌ی کوچیک کنار هم. */
+@Composable
+private fun SocialAccessRow(
+    onNavigateToFriends: () -> Unit,
+    onNavigateToClan: () -> Unit,
+    onNavigateToMessages: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        SocialAccessButton(
+            icon = Icons.Filled.Groups,
+            label = "دوستان",
+            modifier = Modifier.weight(1f),
+            onClick = onNavigateToFriends,
+        )
+        SocialAccessButton(
+            icon = Icons.Filled.MilitaryTech,
+            label = "کلن",
+            modifier = Modifier.weight(1f),
+            onClick = onNavigateToClan,
+        )
+        SocialAccessButton(
+            icon = Icons.AutoMirrored.Filled.Chat,
+            label = "پیام‌ها",
+            modifier = Modifier.weight(1f),
+            onClick = onNavigateToMessages,
+        )
+    }
+}
+
+@Composable
+private fun SocialAccessButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Card(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.05f)),
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(imageVector = icon, contentDescription = label, tint = Blue500, modifier = Modifier.size(20.dp))
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(text = label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onBackground)
+        }
+    }
+}
+
+
 @Composable
 private fun PlayWithBotsCard(enabled: Boolean, onClick: () -> Unit) {
     Card(

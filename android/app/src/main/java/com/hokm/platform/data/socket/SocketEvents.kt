@@ -14,6 +14,14 @@ object SocketEvents {
     const val MATCHMAKING_LEAVE_QUEUE = "matchmaking:leave_queue"
     const val MATCHMAKING_STATUS = "matchmaking:status"
 
+    // فاز ۱۱ - اجتماعی و کلن (Client → Server)
+    const val FRIEND_SEND_REQUEST = "friend:send_request"
+    const val FRIEND_RESPOND_REQUEST = "friend:respond_request"
+    const val ROOM_INVITE_FRIEND = "room:invite_friend"
+    const val CHAT_DIRECT_SEND = "chat:direct_send"
+    const val CHAT_CLAN_SEND = "chat:clan_send"
+    const val CHAT_GAME_SEND = "chat:game_send"
+
     // Server → Client
     const val ROOM_STATE = "room:state"
     const val GAME_STARTED = "game:started"
@@ -28,6 +36,16 @@ object SocketEvents {
     const val MATCHMAKING_LEFT_QUEUE = "matchmaking:left_queue"
     const val MATCHMAKING_MATCH_FOUND = "matchmaking:match_found"
     const val ERROR = "error"
+
+    // فاز ۱۱ - اجتماعی و کلن (Server → Client)
+    const val FRIEND_REQUEST_RECEIVED = "friend:request_received"
+    const val FRIEND_REQUEST_ACCEPTED = "friend:request_accepted"
+    const val FRIEND_REQUEST_DECLINED = "friend:request_declined"
+    const val FRIEND_NEW_FRIEND = "friend:new_friend"
+    const val ROOM_INVITE_RECEIVED = "room:invite_received"
+    const val CHAT_DIRECT_MESSAGE = "chat:direct_message"
+    const val CHAT_CLAN_MESSAGE = "chat:clan_message"
+    const val CHAT_GAME_MESSAGE = "chat:game_message"
 
     // Connection
     const val CONNECT = "connect"

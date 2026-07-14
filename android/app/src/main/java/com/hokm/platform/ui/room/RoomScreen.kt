@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -21,6 +22,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -58,7 +62,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.hokm.platform.domain.Friend
+import com.hokm.platform.ui.chat.GameChatFab
 import com.hokm.platform.ui.theme.Blue500
 import com.hokm.platform.ui.theme.Blue700
 import com.hokm.platform.ui.theme.Dark800
@@ -87,6 +94,7 @@ fun RoomScreen(
     var didLeaveExplicitly by remember { mutableStateOf(false) }
     var justCopied by remember { mutableStateOf(false) }
     var didAutoStart by remember { mutableStateOf(false) }
+    var showInviteFriendDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(roomId) {
         // برای اتاق‌های matchmaking، سوکت از قبل (توسط MatchmakingScreen) وارد
@@ -174,6 +182,25 @@ fun RoomScreen(
                     },
                 )
 
+                if ((roomState?.playerCount ?: 0) < 4) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    TextButton(
+                        onClick = {
+                            viewModel.loadFriends()
+                            showInviteFriendDialog = true
+                        },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PersonAdd,
+                            contentDescription = null,
+                            tint = Blue500,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(text = "دعوت مستقیم دوست", color = Blue500)
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(28.dp))
 
                 Text(
@@ -211,6 +238,26 @@ fun RoomScreen(
                 }
 
                 Spacer(modifier = Modifier.height(20.dp))
+            }
+
+            GameChatFab(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(bottom = 90.dp, end = 4.dp),
+            )
+
+            if (showInviteFriendDialog) {
+                InviteFriendDialog(
+                    friends = viewModel.friends,
+                    isLoading = viewModel.isLoadingFriends,
+                    invitingFriendId = viewModel.invitingFriendId,
+                    feedback = viewModel.inviteFeedback,
+                    onInvite = { friend -> viewModel.inviteFriend(friend.userId, friend.displayName) },
+                    onDismiss = {
+                        showInviteFriendDialog = false
+                        viewModel.dismissInviteFeedback()
+                    },
+                )
             }
         }
     }
@@ -341,6 +388,129 @@ private fun InviteTicket(inviteCode: String?, justCopied: Boolean, onCopy: (Stri
             style = MaterialTheme.typography.bodySmall,
             color = Color.White.copy(alpha = 0.8f),
         )
+    }
+}
+
+/**
+ * دیالوگ انتخاب یک دوست برای دعوت مستقیم به این room (room:invite_friend).
+ * فقط دوستانی که همین الان آنلاینن دعوتشون واقعاً می‌رسه - فیدبک تحویل/عدم‌تحویل
+ * پایین دیالوگ نشون داده می‌شه (نگاه کن به RoomViewModel#inviteFriend).
+ */
+@Composable
+private fun InviteFriendDialog(
+    friends: List<Friend>,
+    isLoading: Boolean,
+    invitingFriendId: String?,
+    feedback: String?,
+    onInvite: (Friend) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 240.dp, max = 460.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(Dark800)
+                .padding(vertical = 16.dp),
+        ) {
+            Text(
+                text = "دعوت مستقیم دوست",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 20.dp),
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "فقط دوستان آنلاینت این دعوت رو بلافاصله می‌بینن",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 20.dp),
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Box(modifier = Modifier.weight(1f, fill = false)) {
+                if (isLoading && friends.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(color = Blue500)
+                    }
+                } else if (friends.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "هنوز دوستی اضافه نکردی",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+                    ) {
+                        items(friends, key = { it.userId }) { friend ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(Brush.linearGradient(colors = listOf(Blue500, Blue700))),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = friend.displayName.take(1).uppercase(),
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = friend.displayName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (invitingFriendId == friend.userId) {
+                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                } else {
+                                    TextButton(onClick = { onInvite(friend) }) {
+                                        Text(text = "دعوت", color = Blue500)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            feedback?.let {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Green500,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            TextButton(onClick = onDismiss, modifier = Modifier.padding(horizontal = 20.dp)) {
+                Text(text = "بستن")
+            }
+        }
     }
 }
 

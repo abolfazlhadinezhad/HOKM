@@ -14,6 +14,11 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.hokm.platform.HokmApp
 import com.hokm.platform.domain.QueueType
+import com.hokm.platform.ui.chat.ClanChatScreen
+import com.hokm.platform.ui.chat.DirectChatScreen
+import com.hokm.platform.ui.chat.DirectMessagesScreen
+import com.hokm.platform.ui.clan.ClanScreen
+import com.hokm.platform.ui.friends.FriendsScreen
 import com.hokm.platform.ui.game.GameScreen
 import com.hokm.platform.ui.login.LoginScreen
 import com.hokm.platform.ui.login.OtpScreen
@@ -24,6 +29,8 @@ import com.hokm.platform.ui.room.RoomScreen
 import com.hokm.platform.ui.shop.ShopScreen
 import com.hokm.platform.ui.wallet.GemStoreScreen
 import com.hokm.platform.ui.wallet.WalletScreen
+import java.net.URLDecoder
+import java.net.URLEncoder
 
 object Routes {
     const val LOGIN = "login"
@@ -36,6 +43,11 @@ object Routes {
     const val WALLET = "wallet"
     const val SHOP = "shop"
     const val GEM_STORE = "gem_store"
+    const val FRIENDS = "friends"
+    const val CLAN = "clan"
+    const val DIRECT_MESSAGES = "direct_messages"
+    const val DIRECT_CHAT = "direct_chat/{userId}?displayName={displayName}"
+    const val CLAN_CHAT = "clan_chat/{clanId}?clanName={clanName}"
 
     fun otp(phoneNumber: String) = "otp/$phoneNumber"
     // mode مثلاً "AI"، "CASUAL"، "MATCHMAKING_CASUAL" یا "MATCHMAKING_RANKED" - برای
@@ -44,6 +56,10 @@ object Routes {
     fun room(roomId: String, mode: String = "CASUAL") = "room/$roomId?mode=$mode"
     fun game(roomId: String) = "game/$roomId"
     fun matchmaking(queueType: QueueType) = "matchmaking/${queueType.raw}"
+    fun directChat(userId: String, displayName: String) =
+        "direct_chat/$userId?displayName=${URLEncoder.encode(displayName, "UTF-8")}"
+    fun clanChat(clanId: String, clanName: String) =
+        "clan_chat/$clanId?clanName=${URLEncoder.encode(clanName, "UTF-8")}"
 }
 
 @Composable
@@ -112,11 +128,95 @@ fun HokmNavGraph() {
                 onNavigateToShop = {
                     navController.navigate(Routes.SHOP)
                 },
+                onNavigateToFriends = {
+                    navController.navigate(Routes.FRIENDS)
+                },
+                onNavigateToClan = {
+                    navController.navigate(Routes.CLAN)
+                },
+                onNavigateToMessages = {
+                    navController.navigate(Routes.DIRECT_MESSAGES)
+                },
                 onLogout = {
                     navController.navigate(Routes.LOGIN) {
                         popUpTo(0) { inclusive = true }
                     }
                 },
+            )
+        }
+
+        composable(Routes.FRIENDS) {
+            FriendsScreen(
+                onBack = { navController.popBackStack() },
+                onOpenDirectChat = { userId, displayName ->
+                    navController.navigate(Routes.directChat(userId, displayName))
+                },
+            )
+        }
+
+        composable(Routes.CLAN) {
+            ClanScreen(
+                onBack = { navController.popBackStack() },
+                onOpenClanChat = { clanId, clanName ->
+                    navController.navigate(Routes.clanChat(clanId, clanName))
+                },
+            )
+        }
+
+        composable(Routes.DIRECT_MESSAGES) {
+            DirectMessagesScreen(
+                onBack = { navController.popBackStack() },
+                onOpenConversation = { userId, displayName ->
+                    navController.navigate(Routes.directChat(userId, displayName))
+                },
+            )
+        }
+
+        composable(
+            route = Routes.DIRECT_CHAT,
+            arguments = listOf(
+                navArgument("userId") { type = NavType.StringType },
+                navArgument("displayName") {
+                    type = NavType.StringType
+                    defaultValue = ""
+                },
+            ),
+        ) { backStackEntry ->
+            val userId = backStackEntry.arguments?.getString("userId") ?: ""
+            val displayNameRaw = backStackEntry.arguments?.getString("displayName") ?: ""
+            val displayName = try {
+                URLDecoder.decode(displayNameRaw, "UTF-8")
+            } catch (e: Exception) {
+                displayNameRaw
+            }
+            DirectChatScreen(
+                otherUserId = userId,
+                otherDisplayName = displayName.ifBlank { "کاربر" },
+                onBack = { navController.popBackStack() },
+            )
+        }
+
+        composable(
+            route = Routes.CLAN_CHAT,
+            arguments = listOf(
+                navArgument("clanId") { type = NavType.StringType },
+                navArgument("clanName") {
+                    type = NavType.StringType
+                    defaultValue = ""
+                },
+            ),
+        ) { backStackEntry ->
+            val clanId = backStackEntry.arguments?.getString("clanId") ?: ""
+            val clanNameRaw = backStackEntry.arguments?.getString("clanName") ?: ""
+            val clanName = try {
+                URLDecoder.decode(clanNameRaw, "UTF-8")
+            } catch (e: Exception) {
+                clanNameRaw
+            }
+            ClanChatScreen(
+                clanId = clanId,
+                clanName = clanName.ifBlank { "کلن" },
+                onBack = { navController.popBackStack() },
             )
         }
 
