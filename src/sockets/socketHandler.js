@@ -15,6 +15,7 @@ const clanService = require('../services/clan.service');
 const clanWarService = require('../services/clanWar.service');
 const chatService = require('../services/chat.service');
 const inviteService = require('../services/invite.service');
+const voiceService = require('../services/voice.service');
 
 const RECONNECT_TIMEOUT_MS = 60 * 1000; // 60 seconds to reconnect before seat is freed
 
@@ -195,6 +196,7 @@ async function deleteRoomAndStopBots(io, roomId, inviteCode) {
   }
 
   await deleteRoom(roomId, inviteCode);
+  voiceService.clearVoiceRoom(roomId);
 
   const sockets = roomManager.getRoomSockets(roomId);
   for (const sid of sockets) {
@@ -286,6 +288,38 @@ async function emitToClanMembers(io, clanId, event, payload) {
   for (const member of members.members) {
     emitToUser(io, member.userId, event, payload);
   }
+}
+
+/**
+ * لیست به‌روزشده‌ی شرکت‌کنندگان کانال صوتی یک room رو به همه‌ی سوکت‌های همون
+ * room (چه عضو ویس باشن چه نه) پخش می‌کنه - کلاینت از این برای نمایش
+ * نشانگر میکروفون/صحبت‌کردن کنار هر صندلی استفاده می‌کنه، حتی برای بازیکنی
+ * که خودش هنوز وارد ویس نشده.
+ */
+function broadcastVoiceParticipants(io, roomId) {
+  const participants = voiceService.listParticipants(roomId);
+  const sockets = roomManager.getRoomSockets(roomId);
+  for (const sid of sockets) {
+    const sio = io.sockets.sockets.get(sid);
+    if (sio) sio.emit('voice:participants', { roomId, participants });
+  }
+}
+
+/**
+ * یک بازیکن رو از کانال صوتی یک room خارج می‌کنه و بقیه‌ی اعضای ویس رو
+ * مطلع می‌کنه که این peer رو (مثلاً RTCPeerConnection مربوطه رو) ببندن.
+ * از سه مسیر صدا زده می‌شه: voice:leave صریح، room:leave، و disconnect.
+ */
+function handleVoiceLeave(io, roomId, userId) {
+  const removed = voiceService.leaveVoice({ roomId, userId });
+  if (!removed) return;
+
+  const sockets = roomManager.getRoomSockets(roomId);
+  for (const sid of sockets) {
+    const sio = io.sockets.sockets.get(sid);
+    if (sio) sio.emit('voice:peer_left', { roomId, userId });
+  }
+  broadcastVoiceParticipants(io, roomId);
 }
 
 /**
@@ -492,6 +526,7 @@ function handleSocket(socket, io) {
 
       const { roomId, seat } = session;
       clearDisconnectTimer(roomId, seat);
+      handleVoiceLeave(io, roomId, userId);
 
       const room = await getRoom(roomId);
 
@@ -832,6 +867,141 @@ function handleSocket(socket, io) {
     } catch (err) {
       emitError(socket, err.message, 'CHAT_SEND_FAILED');
       if (typeof callback === 'function') callback({ error: err.message });
+    }
+  });
+
+  // =========================================================================
+  // Voice Chat Events (فاز ۱۲) — WebRTC mesh signaling
+  //
+  // سرور فقط signaling رو رد و بدل می‌کنه (کی می‌خواد با کی peer connection
+  // بسازه، SDP offer/answer، ICE candidate‌ها) - خودِ جریان صدا مستقیم بین
+  // کلاینت‌ها (P2P) رد و بدل می‌شه و هرگز از این سرور عبور نمی‌کنه.
+  // پیش‌نیاز همه‌ی این رویدادها: کاربر باید همین الان در یک room نشسته باشه
+  // (roomManager.getSession) - وگرنه هیچ روم/seat ای برای نسبت‌دادن ویس نیست.
+  // =========================================================================
+
+  /**
+   * وارد کانال صوتی room فعلی می‌شه. سرور:
+   *   ۱. پیکربندی ICE servers (STUN/TURN) رو برمی‌گردونه
+   *   ۲. لیست شرکت‌کنندگان فعلی ویس رو برمی‌گردونه (کلاینت باید برای هرکدوم
+   *      یک RTCPeerConnection بسازه و offer بفرسته - initiator خودِ کلاینت
+   *      تازه‌واردشونده‌ست تا از race دوطرفه‌ی offer جلوگیری بشه)
+   *   ۳. voice:peer_joined رو به بقیه‌ی اعضای فعلی ویس (نه کل room) پخش
+   *      می‌کنه، تا اونا منتظر offer از عضو جدید بمونن.
+   */
+  socket.on('voice:join', async (data, callback) => {
+    try {
+      const session = roomManager.getSession(socket.id);
+      if (!session) {
+        emitError(socket, 'تو هیچ room ای نیستی', 'NOT_IN_ROOM');
+        if (typeof callback === 'function') callback({ error: 'تو هیچ room ای نیستی' });
+        return;
+      }
+
+      const { roomId, seat } = session;
+      const participants = voiceService.joinVoice({ roomId, userId, seat });
+
+      const existingPeers = participants.filter((p) => p.userId !== userId);
+      for (const peer of existingPeers) {
+        const peerSocketId = roomManager.getSocketByUser(peer.userId, roomId);
+        const peerSocket = peerSocketId ? io.sockets.sockets.get(peerSocketId) : null;
+        if (peerSocket) peerSocket.emit('voice:peer_joined', { roomId, userId, seat });
+      }
+
+      broadcastVoiceParticipants(io, roomId);
+
+      if (typeof callback === 'function') {
+        callback({ iceServers: voiceService.getIceServers(), participants: existingPeers });
+      }
+    } catch (err) {
+      emitError(socket, err.message, 'VOICE_JOIN_FAILED');
+      if (typeof callback === 'function') callback({ error: err.message });
+    }
+  });
+
+  /**
+   * خروج آگاهانه از کانال صوتی (بدون ترک خودِ room بازی).
+   */
+  socket.on('voice:leave', () => {
+    const session = roomManager.getSession(socket.id);
+    if (!session) return;
+    handleVoiceLeave(io, session.roomId, userId);
+  });
+
+  /**
+   * رله‌ی پیام‌های سیگنالینگ WebRTC (SDP offer/answer یا ICE candidate) بین
+   * دو بازیکن مشخص - سرور محتوای payload رو تفسیر نمی‌کنه، فقط مستقیم به
+   * سوکتِ targetUserId تحویلش می‌ده.
+   * data: { targetUserId, signal: { type: 'offer'|'answer'|'ice-candidate', ... } }
+   */
+  socket.on('voice:signal', (data) => {
+    const session = roomManager.getSession(socket.id);
+    if (!session) {
+      emitError(socket, 'تو هیچ room ای نیستی', 'NOT_IN_ROOM');
+      return;
+    }
+
+    const { targetUserId, signal } = data || {};
+    if (!targetUserId || !signal) {
+      emitError(socket, 'targetUserId و signal الزامین', 'INVALID_PARAMS');
+      return;
+    }
+
+    // فقط بین دو نفری که هر دو همین الان در همون room ویس فعالن مجازه -
+    // جلوی این رو می‌گیره که یک کلاینت مخرب سیگنال دلخواه به هر userId ای
+    // (حتی خارج از room خودش) بفرسته.
+    if (!voiceService.isInVoice({ roomId: session.roomId, userId })) {
+      emitError(socket, 'اول باید وارد ویس بشی', 'NOT_IN_VOICE');
+      return;
+    }
+    if (!roomManager.isUserInRoom(targetUserId, session.roomId)) {
+      emitError(socket, 'کاربر مقصد در این room نیست', 'PEER_NOT_IN_ROOM');
+      return;
+    }
+
+    const targetSocketId = roomManager.getSocketByUser(targetUserId, session.roomId);
+    const targetSocket = targetSocketId ? io.sockets.sockets.get(targetSocketId) : null;
+    if (targetSocket) {
+      targetSocket.emit('voice:signal', { fromUserId: userId, signal });
+    }
+  });
+
+  /**
+   * قطع/وصل میکروفون. به بقیه‌ی اعضای room پخش می‌شه تا نشانگر میوت کنار
+   * صندلی کاربر به‌روز بشه.
+   * data: { muted: boolean }
+   */
+  socket.on('voice:mute', (data) => {
+    const session = roomManager.getSession(socket.id);
+    if (!session) return;
+
+    const ok = voiceService.setMuted({ roomId: session.roomId, userId, muted: Boolean(data?.muted) });
+    if (ok) broadcastVoiceParticipants(io, session.roomId);
+  });
+
+  /**
+   * نشانگر «در حال صحبت» - کلاینت با voice-activity-detection محلی خودش
+   * تشخیص می‌ده و فقط رویداد تغییر وضعیت رو می‌فرسته (نه صدا). Rate limit
+   * عمداً اینجا اعمال نشده چون این event سبکه و مسئولیت throttle کردنش
+   * (مثلاً هر ۳۰۰ میلی‌ثانیه) با کلاینته.
+   * data: { speaking: boolean }
+   */
+  socket.on('voice:speaking', (data) => {
+    const session = roomManager.getSession(socket.id);
+    if (!session) return;
+
+    const ok = voiceService.setSpeaking({
+      roomId: session.roomId,
+      userId,
+      speaking: Boolean(data?.speaking),
+    });
+    if (!ok) return;
+
+    const sockets = roomManager.getRoomSockets(session.roomId);
+    for (const sid of sockets) {
+      if (sid === socket.id) continue;
+      const sio = io.sockets.sockets.get(sid);
+      if (sio) sio.emit('voice:speaking', { userId, speaking: Boolean(data?.speaking) });
     }
   });
 
@@ -1179,6 +1349,7 @@ function handleSocket(socket, io) {
     if (session) {
       const { roomId, seat } = session;
       console.log(`[Socket] Player ${userId} disconnected from room ${roomId} (${reason})`);
+      handleVoiceLeave(io, roomId, userId);
       broadcastRoomState(io, roomId);
 
       // اگه بازی در حال اجراست، یک تایمر ۶۰ ثانیه‌ای برای بازگشت بازیکن شروع کن؛

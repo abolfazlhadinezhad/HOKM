@@ -9,6 +9,7 @@ const paymentRoutes = require('./payment.routes');
 const friendRoutes = require('./friend.routes');
 const clanRoutes = require('./clan.routes');
 const chatRoutes = require('./chat.routes');
+const voiceRoutes = require('./voice.routes');
 
 const router = express.Router();
 
@@ -22,8 +23,6 @@ router.use('/payment', paymentRoutes); // فاز ۱۰
 router.use('/friends', friendRoutes); // فاز ۱۱
 router.use('/clans', clanRoutes); // فاز ۱۱
 router.use('/chat', chatRoutes); // فاز ۱۱
-
-// route های آینده از همینجا اضافه می‌شن:
-// router.use('/voice', voiceRoutes);      // فاز ۱۲
+router.use('/voice', voiceRoutes); // فاز ۱۲
 
 module.exports = router;
