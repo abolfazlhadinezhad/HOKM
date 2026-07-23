@@ -19,6 +19,72 @@
 // roomId -> Map<userId, { seat: number, muted: boolean, speaking: boolean }>
 const voiceRooms = new Map();
 
+// roomId -> { open: boolean, reason: 'LOBBY'|'BETWEEN_ROUNDS'|'MATCH_OVER'|null, closeTimer: Timeout|null }
+//
+// «پنجره‌ی ویس» مستقل از عضویت واقعیه: حتی وقتی پنجره باز باشه، بازیکن فقط
+// با voice:join صریح خودش وارد کانال می‌شه. اما وقتی پنجره بسته‌ست (وسط خودِ
+// دست‌های بازی)، سرور اصلاً اجازه‌ی voice:join/voice:signal جدید رو نمی‌ده -
+// این یعنی حتی اگه یک کلاینت مخرب بخواد signaling رو دستکاری کنه، بک‌اند
+// خودش این قانون کسب‌وکاری («ویس فقط بین دست‌ها و اتاق‌انتظار») رو enforce
+// می‌کنه، نه این‌که فقط به رعایت‌کردن کلاینت اعتماد کنه.
+const voiceWindows = new Map();
+
+function getWindow(roomId) {
+  return voiceWindows.get(roomId) || { open: false, reason: null, closeTimer: null };
+}
+
+function clearCloseTimer(roomId) {
+  const window = voiceWindows.get(roomId);
+  if (window?.closeTimer) {
+    clearTimeout(window.closeTimer);
+    window.closeTimer = null;
+  }
+}
+
+/**
+ * پنجره‌ی ویس یک room رو باز می‌کنه.
+ * @param {string} reason - 'LOBBY' (اتاق انتظار پرایوت - بدون تایمر، تا شروع
+ *   بازی باز می‌مونه)، 'BETWEEN_ROUNDS' یا 'MATCH_OVER' (هر دو با تایمر خودکار).
+ * @param {number|null} durationMs - اگه عدد باشه، بعد از این مدت پنجره خودکار
+ *   بسته می‌شه و onClose صدا زده می‌شه؛ برای 'LOBBY' باید null باشه (خودِ
+ *   game:start صریحاً closeVoiceWindow رو صدا می‌زنه، نه یک تایمر).
+ * @param {Function|null} onClose - وقتی پنجره (خودکار، با تایمر) بسته شد صدا
+ *   زده می‌شه؛ آرگومان اولش آرایه‌ی userId هایی‌ست که همون لحظه واقعاً عضو
+ *   کانال ویس بودن و اخراج شدن (معمولاً برای فرستادن voice:peer_left به هرکدوم
+ *   + broadcast کردن voice:window_closed به room استفاده می‌شه).
+ */
+function openVoiceWindow(roomId, reason, durationMs = null, onClose = null) {
+  clearCloseTimer(roomId);
+
+  const closeTimer = durationMs
+    ? setTimeout(() => {
+        const evictedUserIds = closeVoiceWindow(roomId);
+        onClose?.(evictedUserIds);
+      }, durationMs)
+    : null;
+
+  voiceWindows.set(roomId, { open: true, reason, closeTimer });
+}
+
+/**
+ * پنجره‌ی ویس رو می‌بنده (اگه تایمر خودکاری در انتظار بود، لغوش می‌کنه) و
+ * همه‌ی کسانی که همین الان در کانال ویس این room هستن رو خارج می‌کنه.
+ * @returns {Array<string>} لیست userId هایی که واقعاً عضو ویس بودن و حذف شدن
+ *   (کالر از این برای فرستادن voice:peer_left به هرکدوم استفاده می‌کنه).
+ */
+function closeVoiceWindow(roomId) {
+  clearCloseTimer(roomId);
+  voiceWindows.set(roomId, { open: false, reason: null, closeTimer: null });
+
+  const evictedUserIds = listParticipants(roomId).map((p) => p.userId);
+  clearVoiceRoom(roomId);
+  return evictedUserIds;
+}
+
+function isVoiceWindowOpen(roomId) {
+  return getWindow(roomId).open;
+}
+
 function getOrCreateVoiceRoom(roomId) {
   let participants = voiceRooms.get(roomId);
   if (!participants) {
@@ -63,8 +129,19 @@ function leaveVoice({ roomId, userId }) {
 /**
  * کل کانال صوتی یک room رو پاک می‌کنه - برای وقتی خودِ room حذف می‌شه
  * (پایان بازی، خالی شدن از انسان و...) تا حافظه بی‌دلیل نگه داشته نشه.
+ * توجه: state پنجره (voiceWindows) رو پاک نمی‌کنه - اون مسئولیت جدای
+ * openVoiceWindow/closeVoiceWindowه (که خودشون clearCloseTimer صدا می‌زنن)؛
+ * اینجا فقط پاک‌کردنش رو هم اضافه می‌کنیم تا room های کاملاً حذف‌شده هیچ
+ * ردی (نه در voiceRooms، نه در voiceWindows) باقی نذارن.
  */
 function clearVoiceRoom(roomId) {
+  voiceRooms.delete(roomId);
+}
+
+/** برای پاک‌سازی کامل هنگام حذف واقعی یک room (نه فقط بستن پنجره‌ی ویس). */
+function destroyVoiceRoom(roomId) {
+  clearCloseTimer(roomId);
+  voiceWindows.delete(roomId);
   voiceRooms.delete(roomId);
 }
 
@@ -138,9 +215,13 @@ module.exports = {
   joinVoice,
   leaveVoice,
   clearVoiceRoom,
+  destroyVoiceRoom,
   isInVoice,
   setMuted,
   setSpeaking,
+  openVoiceWindow,
+  closeVoiceWindow,
+  isVoiceWindowOpen,
   listParticipants,
   getIceServers,
 };

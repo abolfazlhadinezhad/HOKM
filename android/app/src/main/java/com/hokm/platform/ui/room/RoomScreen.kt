@@ -71,6 +71,7 @@ import com.hokm.platform.ui.theme.Blue700
 import com.hokm.platform.ui.theme.Dark800
 import com.hokm.platform.ui.theme.Dark900
 import com.hokm.platform.ui.theme.Green500
+import com.hokm.platform.voice.VoiceChatBar
 import kotlinx.coroutines.delay
 
 @Composable
@@ -170,6 +171,17 @@ fun RoomScreen(
                         onLeaveRoom()
                     },
                 )
+
+                // فاز ۱۲ - ویس‌چت فقط در اتاق‌انتظار روم‌های PRIVATE فعاله (قبل
+                // از شروع بازی توسط حاکم) - CASUAL/RANKED/AI/matchmaking این
+                // پنجره‌ی لابی رو ندارن (نگاه کن به phase12-voice-api.md سمت
+                // سرور). خودِ VoiceChatBar هم اگه پنجره بسته باشه چیزی نشون
+                // نمی‌ده، ولی این شرط اضافه از ساخت بی‌مورد VoiceChatViewModel
+                // برای بقیه‌ی حالت‌ها جلوگیری می‌کنه.
+                if (mode == "PRIVATE") {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    VoiceChatBar()
+                }
 
                 Spacer(modifier = Modifier.height(8.dp))
 

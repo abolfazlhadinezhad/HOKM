@@ -16,6 +16,12 @@ import com.hokm.platform.domain.RankTier
 import com.hokm.platform.domain.RoomInvite
 import com.hokm.platform.domain.RoomStateUpdate
 import com.hokm.platform.domain.SeatInfo
+import com.hokm.platform.domain.VoiceIceServer
+import com.hokm.platform.domain.VoiceParticipant
+import com.hokm.platform.domain.VoiceSignalEvent
+import com.hokm.platform.domain.VoiceSignalPayload
+import com.hokm.platform.domain.VoiceWindowOpenEvent
+import com.hokm.platform.domain.VoiceWindowReason
 import com.hokm.platform.domain.toGameState
 import com.hokm.platform.util.TokenManager
 import io.socket.client.Ack
@@ -69,6 +75,12 @@ private fun jsonObjectKeys(json: JSONObject): List<String> {
 data class RoundOverEvent(
     val winningTeam: Int,
     val tricksWon: List<Int> = emptyList(),
+)
+
+/** پاسخ callback ای voice:join - iceServers برای ساخت RTCPeerConnection، و اعضای فعلی کانال (بدون خودمون). */
+data class VoiceJoinResult(
+    val iceServers: List<VoiceIceServer>,
+    val existingParticipants: List<VoiceParticipant>,
 )
 
 class SocketManager(private val tokenManager: TokenManager) {
@@ -163,6 +175,35 @@ class SocketManager(private val tokenManager: TokenManager) {
     private val _gameChatMessage = MutableSharedFlow<GameChatMessage>()
     val gameChatMessage: SharedFlow<GameChatMessage> = _gameChatMessage.asSharedFlow()
 
+    // =========================================================================
+    // فاز ۱۲ - ویس‌چت: state/رویدادهای real-time
+    // =========================================================================
+
+    // پنجره‌ی ویس این room همین الان باز شده (LOBBY/BETWEEN_ROUNDS/MATCH_OVER).
+    // null یعنی هیچ پنجره‌ای باز نیست (یا هنوز خبری نرسیده، یا voice:window_closed اومده).
+    private val _voiceWindow = MutableStateFlow<VoiceWindowOpenEvent?>(null)
+    val voiceWindow: StateFlow<VoiceWindowOpenEvent?> = _voiceWindow.asStateFlow()
+
+    // لیست فعلی شرکت‌کنندگان کانال ویس این room (به‌روزشده با هر join/leave/mute).
+    private val _voiceParticipants = MutableStateFlow<List<VoiceParticipant>>(emptyList())
+    val voiceParticipants: StateFlow<List<VoiceParticipant>> = _voiceParticipants.asStateFlow()
+
+    // یک peer جدید وارد کانال ویس شد - کلاینت باید RTCPeerConnection بسازه و منتظر offer بمونه.
+    private val _voicePeerJoined = MutableSharedFlow<VoiceParticipant>()
+    val voicePeerJoined: SharedFlow<VoiceParticipant> = _voicePeerJoined.asSharedFlow()
+
+    // یک peer از کانال ویس خارج شد - کلاینت باید RTCPeerConnection مربوطه رو ببنده.
+    private val _voicePeerLeft = MutableSharedFlow<String>() // userId
+    val voicePeerLeft: SharedFlow<String> = _voicePeerLeft.asSharedFlow()
+
+    // پیام سیگنالینگ WebRTC (SDP offer/answer یا ICE candidate) از یک peer دیگه.
+    private val _voiceSignalReceived = MutableSharedFlow<VoiceSignalEvent>()
+    val voiceSignalReceived: SharedFlow<VoiceSignalEvent> = _voiceSignalReceived.asSharedFlow()
+
+    // نشانگر «در حال صحبت» یک peer دیگه تغییر کرد (userId, speaking).
+    private val _voicePeerSpeaking = MutableSharedFlow<Pair<String, Boolean>>()
+    val voicePeerSpeaking: SharedFlow<Pair<String, Boolean>> = _voicePeerSpeaking.asSharedFlow()
+
     // Current room ID for reconnect
     private var currentRoomId: String? = null
     private var currentSeat: Int = -1
@@ -197,6 +238,8 @@ class SocketManager(private val tokenManager: TokenManager) {
         _gameState.value = null
         _matchmakingQueue.value = null
         _gameStartedForCurrentRoom.value = false
+        _voiceWindow.value = null
+        _voiceParticipants.value = emptyList()
         currentRoomId = null
         currentSeat = -1
     }
@@ -225,6 +268,8 @@ class SocketManager(private val tokenManager: TokenManager) {
         _roomState.value = null
         _gameState.value = null
         _gameStartedForCurrentRoom.value = false
+        _voiceWindow.value = null
+        _voiceParticipants.value = emptyList()
         currentRoomId = null
         currentSeat = -1
     }
@@ -372,6 +417,79 @@ class SocketManager(private val tokenManager: TokenManager) {
     suspend fun sendGameChatMessage(body: String) {
         ensureConnected()
         suspendEmitAckOrThrow(SocketEvents.CHAT_GAME_SEND, JSONObject().put("body", body))
+    }
+
+    // =========================================================================
+    // فاز ۱۲ - ویس‌چت: Client → Server emissions
+    // =========================================================================
+
+    /**
+     * وارد کانال صوتی room فعلی می‌شه. فقط وقتی پنجره‌ی ویس این room باز باشه
+     * موفق می‌شه (وگرنه سرور با VOICE_WINDOW_CLOSED رد می‌کنه - نگاه کن به
+     * پرتاب Exception با پیام سرور در این حالت).
+     */
+    suspend fun voiceJoin(): VoiceJoinResult {
+        ensureConnected()
+        return kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
+            socket?.emit(SocketEvents.VOICE_JOIN, JSONObject(), Ack { args ->
+                val response = args.firstOrNull() as? JSONObject
+                val error = response?.optNullableString("error")
+                if (error != null) {
+                    continuation.resumeWith(Result.failure(Exception(error)))
+                    return@Ack
+                }
+
+                val iceServers = response?.optJSONArray("iceServers")?.let { array ->
+                    (0 until array.length()).mapNotNull { i -> array.optJSONObject(i)?.toVoiceIceServer() }
+                } ?: emptyList()
+
+                val participants = response?.optJSONArray("participants")?.let { array ->
+                    (0 until array.length()).mapNotNull { i -> array.optJSONObject(i)?.toVoiceParticipant() }
+                } ?: emptyList()
+
+                continuation.resumeWith(Result.success(VoiceJoinResult(iceServers, participants)))
+            }) ?: continuation.resumeWith(Result.failure(Exception("Socket not initialized")))
+        }
+    }
+
+    /** خروج آگاهانه از کانال ویس، بدون ترک خودِ room بازی. */
+    fun voiceLeave() {
+        socket?.emit(SocketEvents.VOICE_LEAVE)
+    }
+
+    /**
+     * رله‌ی یک پیام سیگنالینگ WebRTC (SDP offer/answer یا ICE candidate) به یک
+     * peer مشخص از طریق سرور. سرور محتوای signal رو تفسیر نمی‌کنه، فقط عیناً
+     * تحویل می‌ده - پس ساختار JSON اینجا باید دقیقاً با چیزی که VoiceChatManager
+     * موقع دریافت (parseVoiceSignal پایین‌تر) انتظار داره یکی باشه.
+     */
+    fun voiceSignal(targetUserId: String, signal: VoiceSignalPayload) {
+        val signalJson = when (signal) {
+            is VoiceSignalPayload.Sdp -> JSONObject()
+                .put("type", signal.type)
+                .put("sdp", signal.sdp)
+            is VoiceSignalPayload.IceCandidate -> JSONObject()
+                .put("type", "ice-candidate")
+                .put("sdpMid", signal.sdpMid)
+                .put("sdpMLineIndex", signal.sdpMLineIndex)
+                .put("candidate", signal.candidate)
+        }
+        val data = JSONObject().put("targetUserId", targetUserId).put("signal", signalJson)
+        socket?.emit(SocketEvents.VOICE_SIGNAL, data)
+    }
+
+    /** قطع/وصل میکروفون خودمون - به بقیه‌ی room broadcast می‌شه (voice:participants). */
+    fun voiceMute(muted: Boolean) {
+        socket?.emit(SocketEvents.VOICE_MUTE, JSONObject().put("muted", muted))
+    }
+
+    /**
+     * نشانگر «در حال صحبت‌کردن» خودمون رو اطلاع می‌ده - کلاینت با
+     * voice-activity-detection محلی (سطح صدای میکروفون) این رو صدا می‌زنه.
+     * توصیه‌شده: throttle حداکثر هر ۳۰۰ میلی‌ثانیه (سرور خودش throttle نمی‌کنه).
+     */
+    fun voiceSpeaking(speaking: Boolean) {
+        socket?.emit(SocketEvents.VOICE_SPEAKING, JSONObject().put("speaking", speaking))
     }
 
     // =========================================================================
@@ -657,6 +775,111 @@ class SocketManager(private val tokenManager: TokenManager) {
                     isMine = senderId.isNotEmpty() && senderId == tokenManager.userId,
                 ),
             )
+        }
+
+        // =========================================================================
+        // فاز ۱۲ - ویس‌چت
+        // =========================================================================
+
+        s.on(SocketEvents.VOICE_WINDOW_OPEN) { args ->
+            val data = args.firstOrNull() as? JSONObject ?: return@on
+            _voiceWindow.value = VoiceWindowOpenEvent(
+                roomId = data.optString("roomId"),
+                reason = VoiceWindowReason.fromRaw(data.optNullableString("reason")),
+                durationMs = if (data.isNull("durationMs") || !data.has("durationMs")) {
+                    null
+                } else {
+                    data.optLong("durationMs")
+                },
+            )
+        }
+
+        s.on(SocketEvents.VOICE_WINDOW_CLOSED) { _ ->
+            _voiceWindow.value = null
+            _voiceParticipants.value = emptyList()
+        }
+
+        s.on(SocketEvents.VOICE_PARTICIPANTS) { args ->
+            val data = args.firstOrNull() as? JSONObject ?: return@on
+            val participants = data.optJSONArray("participants")?.let { array ->
+                (0 until array.length()).mapNotNull { i -> array.optJSONObject(i)?.toVoiceParticipant() }
+            } ?: emptyList()
+            _voiceParticipants.value = participants
+        }
+
+        s.on(SocketEvents.VOICE_PEER_JOINED) { args ->
+            val data = args.firstOrNull() as? JSONObject ?: return@on
+            coroutineScopeEmit(
+                _voicePeerJoined,
+                VoiceParticipant(
+                    userId = data.optString("userId"),
+                    seat = data.optInt("seat", -1),
+                    muted = false,
+                    speaking = false,
+                ),
+            )
+        }
+
+        s.on(SocketEvents.VOICE_PEER_LEFT) { args ->
+            val data = args.firstOrNull() as? JSONObject ?: return@on
+            coroutineScopeEmit(_voicePeerLeft, data.optString("userId"))
+        }
+
+        s.on(SocketEvents.VOICE_SIGNAL_RECEIVED) { args ->
+            val data = args.firstOrNull() as? JSONObject ?: return@on
+            val fromUserId = data.optString("fromUserId")
+            val signalJson = data.optJSONObject("signal") ?: return@on
+            val payload = signalJson.toVoiceSignalPayload() ?: return@on
+            coroutineScopeEmit(_voiceSignalReceived, VoiceSignalEvent(fromUserId, payload))
+        }
+
+        s.on(SocketEvents.VOICE_SPEAKING_RECEIVED) { args ->
+            val data = args.firstOrNull() as? JSONObject ?: return@on
+            val userId = data.optString("userId")
+            val speaking = data.optBoolean("speaking", false)
+            coroutineScopeEmit(_voicePeerSpeaking, userId to speaking)
+        }
+    }
+
+    /** یک {urls, username?, credential?} رو به VoiceIceServer پارس می‌کنه. */
+    private fun JSONObject.toVoiceIceServer(): VoiceIceServer {
+        val urls = optJSONArray("urls")?.let { array ->
+            (0 until array.length()).mapNotNull { i -> array.optString(i) }
+        } ?: emptyList()
+        return VoiceIceServer(
+            urls = urls,
+            username = optNullableString("username"),
+            credential = optNullableString("credential"),
+        )
+    }
+
+    /** یک {userId, seat, muted, speaking} رو به VoiceParticipant پارس می‌کنه. */
+    private fun JSONObject.toVoiceParticipant() = VoiceParticipant(
+        userId = optString("userId"),
+        seat = optInt("seat", -1),
+        muted = optBoolean("muted", false),
+        speaking = optBoolean("speaking", false),
+    )
+
+    /**
+     * محتوای یک پیام سیگنالینگ رو بر اساس فیلد "type" پارس می‌کنه:
+     * "offer"/"answer" یعنی SDP، "ice-candidate" یعنی ICE candidate. سرور خودش
+     * این ساختار رو تفسیر نمی‌کنه (فقط relay می‌کنه)، پس این تابع باید دقیقاً
+     * با ساختاری که voiceSignal() بالاتر می‌فرسته (و کتابخانه‌ی WebRTC اندروید
+     * تولید می‌کنه) هماهنگ بمونه.
+     */
+    private fun JSONObject.toVoiceSignalPayload(): VoiceSignalPayload? {
+        return when (optString("type")) {
+            "offer", "answer" -> {
+                val sdp = optNullableString("sdp") ?: return null
+                VoiceSignalPayload.Sdp(type = optString("type"), sdp = sdp)
+            }
+            "ice-candidate" -> VoiceSignalPayload.IceCandidate(
+                sdpMid = optNullableString("sdpMid"),
+                sdpMLineIndex = optInt("sdpMLineIndex", 0),
+                candidate = optString("candidate"),
+            )
+            else -> null
         }
     }
 

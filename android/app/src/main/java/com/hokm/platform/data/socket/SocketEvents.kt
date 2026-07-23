@@ -22,6 +22,13 @@ object SocketEvents {
     const val CHAT_CLAN_SEND = "chat:clan_send"
     const val CHAT_GAME_SEND = "chat:game_send"
 
+    // فاز ۱۲ - ویس‌چت (Client → Server)
+    const val VOICE_JOIN = "voice:join"
+    const val VOICE_LEAVE = "voice:leave"
+    const val VOICE_SIGNAL = "voice:signal"
+    const val VOICE_MUTE = "voice:mute"
+    const val VOICE_SPEAKING = "voice:speaking"
+
     // Server → Client
     const val ROOM_STATE = "room:state"
     const val GAME_STARTED = "game:started"
@@ -46,6 +53,15 @@ object SocketEvents {
     const val CHAT_DIRECT_MESSAGE = "chat:direct_message"
     const val CHAT_CLAN_MESSAGE = "chat:clan_message"
     const val CHAT_GAME_MESSAGE = "chat:game_message"
+
+    // فاز ۱۲ - ویس‌چت (Server → Client)
+    const val VOICE_WINDOW_OPEN = "voice:window_open"
+    const val VOICE_WINDOW_CLOSED = "voice:window_closed"
+    const val VOICE_PARTICIPANTS = "voice:participants"
+    const val VOICE_PEER_JOINED = "voice:peer_joined"
+    const val VOICE_PEER_LEFT = "voice:peer_left"
+    const val VOICE_SIGNAL_RECEIVED = "voice:signal"
+    const val VOICE_SPEAKING_RECEIVED = "voice:speaking"
 
     // Connection
     const val CONNECT = "connect"

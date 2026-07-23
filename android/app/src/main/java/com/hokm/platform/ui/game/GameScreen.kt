@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hokm.platform.domain.Suit
 import com.hokm.platform.ui.chat.GameChatFab
+import com.hokm.platform.voice.VoiceChatBar
 
 @Composable
 fun GameScreen(
@@ -279,6 +280,24 @@ fun GameScreen(
                     viewModel.leaveGame()
                     onLeaveGame()
                 },
+            )
+        }
+
+        // فاز ۱۲ - ویس‌چت. عمداً به‌عنوان یک لایه‌ی مستقل، *بعد* از هر دو
+        // overlay بالا (round-over/match-over) رسم می‌شه تا همیشه روی هر دو
+        // قابل‌دسترسی بمونه - چون پنجره‌ی واقعی ویس (که سرور کنترلش می‌کنه،
+        // نگاه کن به VoiceChatViewModel) با طول عمر این overlay ها یکی نیست:
+        // RoundOverOverlay فقط ۱٫۴ ثانیه‌ی محلی نمایش داده می‌شه در حالی که
+        // پنجره‌ی ویس واقعی ۱۰ ثانیه بازه، و ممکنه کاربر وسط دور بعدی (که
+        // زودتر شروع شده) هنوز بخواد صحبت کنه. خودِ VoiceChatBar وقتی سرور
+        // پنجره رو نبسته باشه (چه وسط RoundOverOverlay، چه وسط MatchOverOverlay،
+        // چه وسط گیم‌پلی معمولی) نمایش داده می‌شه، و در غیر این صورت کاملاً
+        // غایبه - پس نیازی به شرط دستی روی state?.phase نیست.
+        Box(modifier = Modifier.fillMaxWidth()) {
+            VoiceChatBar(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 4.dp),
             )
         }
     }

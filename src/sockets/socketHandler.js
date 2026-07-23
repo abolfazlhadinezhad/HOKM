@@ -29,6 +29,18 @@ const TRICK_RESULT_TO_STATE_DELAY_MS = 500;
 // نتیجه‌ی دور روی صفحه‌ی «پایان دور» قبل از این‌که کارت‌های جدید پخش بشن.
 const NEXT_ROUND_DELAY_MS = 1000;
 
+// مدت بازبودن ویس‌چت بین دو دور (ست) متوالی - در طول بازی، ویس‌چت فقط همین
+// بازه رو باز می‌مونه (نه در طول خودِ بازی/PLAYING) تا مزاحم تمرکز بازیکنا
+// نشه، ولی بین دورها فرصت گپ کوتاه بدن. توجه: این عدد از NEXT_ROUND_DELAY_MS
+// (که فقط انیمیشن/UI رو کنترل می‌کنه) کاملاً جداست - دور بعدی همچنان طبق
+// NEXT_ROUND_DELAY_MS شروع می‌شه، ولی پنجره‌ی ویس مستقل از اون با تایمر خودش
+// (VOICE_WINDOW_BETWEEN_ROUNDS_MS) دقیقاً ۱۰ ثانیه بعد از شروعش بسته می‌شه -
+// حتی اگه دور جدید زودتر شروع بشه، صداها تا پایان همون ۱۰ ثانیه قطع نمی‌شن.
+const VOICE_WINDOW_BETWEEN_ROUNDS_MS = 10 * 1000;
+// مدت بازبودن ویس‌چت بعد از پایان کل بازی (match) - طولانی‌تر از بین دورها،
+// چون بازیکن‌ها معمولاً می‌خوان درباره‌ی کل بازی حرف بزنن قبل از خروج از room.
+const VOICE_WINDOW_AFTER_MATCH_MS = 30 * 1000;
+
 function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -196,7 +208,7 @@ async function deleteRoomAndStopBots(io, roomId, inviteCode) {
   }
 
   await deleteRoom(roomId, inviteCode);
-  voiceService.clearVoiceRoom(roomId);
+  voiceService.destroyVoiceRoom(roomId);
 
   const sockets = roomManager.getRoomSockets(roomId);
   for (const sid of sockets) {
@@ -320,6 +332,62 @@ function handleVoiceLeave(io, roomId, userId) {
     if (sio) sio.emit('voice:peer_left', { roomId, userId });
   }
   broadcastVoiceParticipants(io, roomId);
+}
+
+/**
+ * پنجره‌ی ویس یک room رو باز می‌کنه و به همه‌ی سوکت‌های room اطلاع می‌ده
+ * (voice:window_open) که الان می‌تونن voice:join بزنن. reason به کلاینت هم
+ * می‌ره تا UI بتونه پیام مناسب نشون بده («بین دو دست» در برابر «پایان بازی»).
+ * @param {string|null} durationMs - null برای 'LOBBY' (بدون بستن خودکار).
+ */
+function openVoiceWindowAndNotify(io, roomId, reason, durationMs = null) {
+  voiceService.openVoiceWindow(roomId, reason, durationMs, (evictedUserIds) => {
+    // این callback فقط وقتی صدا زده می‌شه که پنجره با تایمر خودش (نه با یک
+    // closeVoiceWindowAndNotify صریح از جای دیگه) بسته شده باشه. باید دقیقاً
+    // همون کاری که closeVoiceWindowAndNotify صریح انجام می‌ده رو انجام بده
+    // (peer_left برای هرکی واقعاً عضو بود + window_closed) - نه فقط
+    // window_closed تنها، وگرنه کلاینت‌هایی که واقعاً وسط تماس بودن هیچ‌وقت
+    // نمی‌فهمن باید RTCPeerConnection شون رو ببندن.
+    notifyEvictedAndClosed(io, roomId, evictedUserIds);
+  });
+
+  const sockets = roomManager.getRoomSockets(roomId);
+  for (const sid of sockets) {
+    const sio = io.sockets.sockets.get(sid);
+    if (sio) sio.emit('voice:window_open', { roomId, reason, durationMs });
+  }
+}
+
+/**
+ * پنجره‌ی ویس رو صریحاً می‌بنده (نه با تایمر خودکار) - مثلاً وقتی حاکم دکمه‌ی
+ * «شروع بازی» رو تو اتاق‌انتظار پرایوت می‌زنه. هرکسی که همین الان تو کانال
+ * ویسه، peer_left می‌گیره تا کلاینت‌ها RTCPeerConnection هاشون رو ببندن،
+ * بعد voice:window_closed هم به کل room می‌ره.
+ */
+function closeVoiceWindowAndNotify(io, roomId) {
+  const evictedUserIds = voiceService.closeVoiceWindow(roomId);
+  notifyEvictedAndClosed(io, roomId, evictedUserIds);
+}
+
+function notifyEvictedAndClosed(io, roomId, evictedUserIds) {
+  const sockets = roomManager.getRoomSockets(roomId);
+
+  for (const evictedUserId of evictedUserIds) {
+    for (const sid of sockets) {
+      const sio = io.sockets.sockets.get(sid);
+      if (sio) sio.emit('voice:peer_left', { roomId, userId: evictedUserId });
+    }
+  }
+
+  notifyVoiceWindowClosed(io, roomId);
+}
+
+function notifyVoiceWindowClosed(io, roomId) {
+  const sockets = roomManager.getRoomSockets(roomId);
+  for (const sid of sockets) {
+    const sio = io.sockets.sockets.get(sid);
+    if (sio) sio.emit('voice:window_closed', { roomId });
+  }
 }
 
 /**
@@ -454,6 +522,17 @@ function handleSocket(socket, io) {
 
       roomManager.trackSession(socket.id, room.id, 0, userId);
       socket.join(room.id);
+
+      // اتاق‌های PRIVATE (که کاربر خودش با کد دعوت می‌سازه، نه matchmaking/AI):
+      // ویس‌چت از همون لحظه‌ی ساخت روم، تا وقتی حاکم دکمه‌ی «شروع بازی» رو
+      // بزنه، باز می‌مونه - بدون تایمر (خودِ game:start صریحاً می‌بندتش، نگاه
+      // کن به closeVoiceWindowAndNotify پایین‌تر). حالت‌های CASUAL/RANKED/AI
+      // این پنجره‌ی اتاق‌انتظار رو ندارن چون اصلاً یا اتاق‌انتظار قابل‌مشاهده‌ای
+      // ندارن (AI/matchmaking فوراً بازی رو شروع می‌کنن) یا میزبان مشخصی که
+      // بشه بهش قبل از تکمیل ۴نفر اعتماد کرد نیست.
+      if (mode === 'PRIVATE') {
+        openVoiceWindowAndNotify(io, room.id, 'LOBBY');
+      }
 
       socket.emit('room:state', { room, yourSeat: 0 });
 
@@ -899,6 +978,20 @@ function handleSocket(socket, io) {
       }
 
       const { roomId, seat } = session;
+
+      // ویس‌چت فقط در بازه‌های مشخص باز می‌مونه: اتاق‌انتظار روم پرایوت (قبل
+      // از game:start)، و بین دو دورِ متوالی/بعد از پایان بازی (با تایمر خودکار
+      // که سرور خودش موقع round_over/match_over باز می‌کنه - نگاه کن به
+      // openVoiceWindowAndNotify). وسط خودِ دست‌های بازی (PLAYING) این پنجره
+      // همیشه بسته‌ست، چون کاربر خواسته بود ویس فقط بین دست‌ها فعال باشه، نه
+      // حین خودِ بازی. این چک هم دفاعیه (کلاینت باید اصلاً دکمه رو نشون نده)
+      // و هم enforcement واقعی (کلاینت مخرب نتونه دور این محدودیت بزنه).
+      if (!voiceService.isVoiceWindowOpen(roomId)) {
+        emitError(socket, 'الان زمان ویس‌چت نیست', 'VOICE_WINDOW_CLOSED');
+        if (typeof callback === 'function') callback({ error: 'الان زمان ویس‌چت نیست' });
+        return;
+      }
+
       const participants = voiceService.joinVoice({ roomId, userId, seat });
 
       const existingPeers = participants.filter((p) => p.userId !== userId);
@@ -1023,6 +1116,12 @@ function handleSocket(socket, io) {
 
       const { roomId } = session;
       const { room, hakemSeat, revealSequence } = await roomService.startGame({ roomId });
+
+      // پنجره‌ی ویس‌چت اتاق‌انتظار (اگه PRIVATE بوده و باز شده بود) رو ببند -
+      // از این لحظه به بعد، ویس فقط بین دورها/پایان بازی دوباره باز می‌شه
+      // (نگاه کن به game:play_card پایین‌تر برای round_over/match_over).
+      // برای mode های دیگه (که اصلاً پنجره‌ی لابی نداشتن) این یک no-op امنه.
+      closeVoiceWindowAndNotify(io, roomId);
 
       // Broadcast game started event to all players
       const sockets = roomManager.getRoomSockets(roomId);
@@ -1248,12 +1347,22 @@ function handleSocket(socket, io) {
           coinRewards, // پاداش سکه‌ی هر بازیکن انسانی - همیشه (برای هر mode) محاسبه می‌شه
           clanRewards, // آرایه‌ی کلن‌هایی که امتیاز هفتگی گرفتن (خالی اگه کسی عضو کلن نبود)
         });
+
+        // بعد از پایان کل بازی، ویس‌چت برای ۳۰ ثانیه باز می‌شه (بیشتر از بین
+        // دورها، چون بازیکن‌ها معمولاً می‌خوان درباره‌ی کل بازی حرف بزنن) -
+        // بعدش خودش خودکار بسته می‌شه (نگاه کن به openVoiceWindowAndNotify).
+        openVoiceWindowAndNotify(io, roomId, 'MATCH_OVER', VOICE_WINDOW_AFTER_MATCH_MS);
         return;
       }
 
       if (result.roundOver) {
-        // دور تموم شده ولی بازی ادامه داره - بعد از یک مکث کوتاه (وقت دیدن
-        // نتیجه‌ی دور)، دور بعدی رو خودکار شروع کن.
+        // دور تموم شده ولی بازی ادامه داره - ویس‌چت برای ۱۰ ثانیه باز می‌شه
+        // (مستقل از NEXT_ROUND_DELAY_MS پایین‌تر که فقط شروع خودکار دور بعدی
+        // رو کنترل می‌کنه - یعنی حتی اگه دور بعدی زودتر از ۱۰ ثانیه شروع بشه،
+        // پنجره‌ی ویس تا پایان همون ۱۰ ثانیه باز می‌مونه).
+        openVoiceWindowAndNotify(io, roomId, 'BETWEEN_ROUNDS', VOICE_WINDOW_BETWEEN_ROUNDS_MS);
+
+        // بعد از یک مکث کوتاه (وقت دیدن نتیجه‌ی دور)، دور بعدی رو خودکار شروع کن.
         await wait(NEXT_ROUND_DELAY_MS);
 
         const freshRoom = await getRoom(roomId);

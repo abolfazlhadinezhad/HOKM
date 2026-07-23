@@ -16,6 +16,7 @@ import com.hokm.platform.data.repository.FriendRepository
 import com.hokm.platform.data.repository.RankRepository
 import com.hokm.platform.data.socket.SocketManager
 import com.hokm.platform.util.TokenManager
+import com.hokm.platform.voice.VoiceChatManager
 
 class AppContainer(context: Context) {
     val tokenManager = TokenManager(context)
@@ -35,4 +36,9 @@ class AppContainer(context: Context) {
     val chatRepository = ChatRepository(chatApi)
 
     val socketManager = SocketManager(tokenManager)
+
+    // فاز ۱۲ - یک نمونه‌ی مشترک برای کل عمر اپ (نه هر screen)، چون راه‌اندازی
+    // PeerConnectionFactory (فراخوانی JNI کتابخانه‌ی بومی WebRTC) کار سنگینیه
+    // و نباید هر بار ورود/خروج از RoomScreen/GameScreen دوباره انجام بشه.
+    val voiceChatManager = VoiceChatManager(context.applicationContext, socketManager)
 }

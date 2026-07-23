@@ -135,12 +135,18 @@ describe('socketHandler - رویدادهای ویس‌چت (فاز ۱۲)', () =>
     sockets = connectAllSeats(io);
     io.sockets.sockets = new Map(sockets.map((s) => [s.id, s]));
     sockets.forEach((s, seat) => roomManager.trackSession(s.id, room.id, seat, s.userId));
+
+    // این تست‌ها مکانیزم خودِ signaling (join/leave/signal/mute/speaking) رو
+    // بررسی می‌کنن، نه منطق باز/بسته‌شدن پنجره‌ی ویس (که در
+    // socketHandler.voiceWindow.test.js جدا تست شده) - پس این‌جا از قبل یک
+    // پنجره‌ی LOBUBY (بدون تایمر خودکار) باز می‌کنیم تا voice:join رد نشه.
+    voiceService.openVoiceWindow(ROOM_ID, 'LOBBY');
   });
 
   afterEach(() => {
     console.log.mockRestore();
     console.error.mockRestore();
-    voiceService.clearVoiceRoom(ROOM_ID);
+    voiceService.destroyVoiceRoom(ROOM_ID);
     for (const seat of [0, 1, 2, 3]) {
       roomManager.removeSession(`socket-${seat}`);
     }

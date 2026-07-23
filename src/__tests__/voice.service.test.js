@@ -212,3 +212,161 @@ describe('voice.service — getIceServers', () => {
     expect(servers[1].urls).toEqual(['turn:a.example.com:3478', 'turns:a.example.com:5349']);
   });
 });
+
+describe('voice.service — پنجره‌ی ویس (openVoiceWindow / closeVoiceWindow / isVoiceWindowOpen)', () => {
+  afterEach(() => {
+    voiceService.destroyVoiceRoom('room-1');
+  });
+
+  test('در حالت اولیه (بدون هیچ openVoiceWindow ای)، پنجره بسته است', () => {
+    expect(voiceService.isVoiceWindowOpen('room-1')).toBe(false);
+  });
+
+  test('openVoiceWindow بدون durationMs، پنجره رو باز می‌کنه و خودکار نمی‌بندتش', () => {
+    jest.useFakeTimers();
+    voiceService.openVoiceWindow('room-1', 'LOBBY');
+
+    expect(voiceService.isVoiceWindowOpen('room-1')).toBe(true);
+
+    jest.advanceTimersByTime(60 * 60 * 1000); // یک ساعت هم بگذره، تایمری برای بستنش نیست
+    expect(voiceService.isVoiceWindowOpen('room-1')).toBe(true);
+
+    jest.useRealTimers();
+  });
+
+  test('openVoiceWindow با durationMs، بعد از گذشت زمان خودکار می‌بنده', () => {
+    jest.useFakeTimers();
+    voiceService.openVoiceWindow('room-1', 'BETWEEN_ROUNDS', 10_000);
+
+    expect(voiceService.isVoiceWindowOpen('room-1')).toBe(true);
+
+    jest.advanceTimersByTime(9_999);
+    expect(voiceService.isVoiceWindowOpen('room-1')).toBe(true);
+
+    jest.advanceTimersByTime(1);
+    expect(voiceService.isVoiceWindowOpen('room-1')).toBe(false);
+
+    jest.useRealTimers();
+  });
+
+  test('بسته‌شدن خودکار onClose رو صدا می‌زنه', () => {
+    jest.useFakeTimers();
+    const onClose = jest.fn();
+    voiceService.openVoiceWindow('room-1', 'MATCH_OVER', 30_000, onClose);
+
+    jest.advanceTimersByTime(30_000);
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    jest.useRealTimers();
+  });
+
+  test('بسته‌شدن خودکار onClose رو با لیست userId های اخراج‌شده صدا می‌زنه (نه بدون آرگومان)', () => {
+    // این تست مستقیماً یک باگ واقعی رو گارد می‌کنه: نسخه‌ی قبلی این تابع
+    // موقع بستن خودکار (با تایمر)، onClose رو بدون هیچ آرگومانی صدا می‌زد -
+    // یعنی socketHandler.js نمی‌تونست بفهمه کدوم بازیکن‌ها واقعاً باید
+    // voice:peer_left بگیرن، و کلاینت‌هایی که وسط تماس بودن هیچ‌وقت
+    // RTCPeerConnection شون رو نمی‌بستن.
+    jest.useFakeTimers();
+    const onClose = jest.fn();
+
+    voiceService.openVoiceWindow('room-1', 'BETWEEN_ROUNDS', 10_000, onClose);
+    voiceService.joinVoice({ roomId: 'room-1', userId: 'u1', seat: 0 });
+    voiceService.joinVoice({ roomId: 'room-1', userId: 'u2', seat: 1 });
+
+    jest.advanceTimersByTime(10_000);
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    const evictedArg = onClose.mock.calls[0][0];
+    expect(evictedArg.sort()).toEqual(['u1', 'u2']);
+
+    jest.useRealTimers();
+  });
+
+  test('بسته‌شدن خودکار روی کانال خالی، onClose رو با آرایه‌ی خالی صدا می‌زنه', () => {
+    jest.useFakeTimers();
+    const onClose = jest.fn();
+
+    voiceService.openVoiceWindow('room-1', 'BETWEEN_ROUNDS', 10_000, onClose);
+    jest.advanceTimersByTime(10_000);
+
+    expect(onClose).toHaveBeenCalledWith([]);
+    jest.useRealTimers();
+  });
+
+  test('closeVoiceWindow صریح، تایمر خودکار در انتظار رو لغو می‌کنه (onClose دوباره صدا زده نمی‌شه)', () => {
+    jest.useFakeTimers();
+    const onClose = jest.fn();
+    voiceService.openVoiceWindow('room-1', 'BETWEEN_ROUNDS', 10_000, onClose);
+
+    voiceService.closeVoiceWindow('room-1');
+    expect(voiceService.isVoiceWindowOpen('room-1')).toBe(false);
+
+    jest.advanceTimersByTime(10_000);
+    expect(onClose).not.toHaveBeenCalled();
+
+    jest.useRealTimers();
+  });
+
+  test('closeVoiceWindow همه‌ی اعضای فعلی کانال ویس رو هم خارج می‌کنه و userId هاشون رو برمی‌گردونه', () => {
+    voiceService.openVoiceWindow('room-1', 'BETWEEN_ROUNDS', 10_000);
+    voiceService.joinVoice({ roomId: 'room-1', userId: 'u1', seat: 0 });
+    voiceService.joinVoice({ roomId: 'room-1', userId: 'u2', seat: 1 });
+
+    const evicted = voiceService.closeVoiceWindow('room-1');
+
+    expect(evicted.sort()).toEqual(['u1', 'u2']);
+    expect(voiceService.listParticipants('room-1')).toEqual([]);
+  });
+
+  test('closeVoiceWindow روی کانال خالی، آرایه‌ی خالی برمی‌گردونه', () => {
+    voiceService.openVoiceWindow('room-1', 'LOBBY');
+    const evicted = voiceService.closeVoiceWindow('room-1');
+    expect(evicted).toEqual([]);
+  });
+
+  test('باز کردن دوباره‌ی پنجره، تایمر بستن قبلی رو جایگزین می‌کنه (نه جمع می‌کنه)', () => {
+    jest.useFakeTimers();
+    const firstOnClose = jest.fn();
+    const secondOnClose = jest.fn();
+
+    voiceService.openVoiceWindow('room-1', 'BETWEEN_ROUNDS', 10_000, firstOnClose);
+    jest.advanceTimersByTime(5_000);
+
+    // یک round_over دیگه (فرضی) قبل از بسته‌شدن پنجره‌ی قبلی می‌رسه - تایمر باید ری‌ست بشه
+    voiceService.openVoiceWindow('room-1', 'BETWEEN_ROUNDS', 10_000, secondOnClose);
+
+    jest.advanceTimersByTime(5_000); // جمعاً ۱۰ ثانیه از اولی گذشته، ولی فقط ۵ ثانیه از دومی
+    expect(firstOnClose).not.toHaveBeenCalled();
+    expect(voiceService.isVoiceWindowOpen('room-1')).toBe(true);
+
+    jest.advanceTimersByTime(5_000); // حالا ۱۰ ثانیه‌ی کامل از دومی گذشته
+    expect(secondOnClose).toHaveBeenCalledTimes(1);
+    expect(voiceService.isVoiceWindowOpen('room-1')).toBe(false);
+
+    jest.useRealTimers();
+  });
+
+  test('destroyVoiceRoom تایمر در انتظار رو لغو می‌کنه و کل state (کانال + پنجره) رو پاک می‌کنه', () => {
+    jest.useFakeTimers();
+    const onClose = jest.fn();
+    voiceService.openVoiceWindow('room-1', 'BETWEEN_ROUNDS', 10_000, onClose);
+    voiceService.joinVoice({ roomId: 'room-1', userId: 'u1', seat: 0 });
+
+    voiceService.destroyVoiceRoom('room-1');
+
+    expect(voiceService.isVoiceWindowOpen('room-1')).toBe(false);
+    expect(voiceService.listParticipants('room-1')).toEqual([]);
+
+    jest.advanceTimersByTime(10_000);
+    expect(onClose).not.toHaveBeenCalled(); // تایمر واقعاً لغو شده، نه فقط نادیده گرفته شده
+
+    jest.useRealTimers();
+  });
+
+  test('room های مختلف پنجره‌ی مستقل از هم دارن', () => {
+    voiceService.openVoiceWindow('room-1', 'LOBBY');
+    expect(voiceService.isVoiceWindowOpen('room-1')).toBe(true);
+    expect(voiceService.isVoiceWindowOpen('room-2')).toBe(false);
+    voiceService.destroyVoiceRoom('room-2');
+  });
+});

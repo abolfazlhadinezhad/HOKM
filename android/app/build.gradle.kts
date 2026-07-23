@@ -77,4 +77,11 @@ dependencies {
 
     // Secure storage
     implementation(libs.encrypted.shared.prefs)
+	
+	// فاز ۱۲ - WebRTC (سیگنالینگ mesh صوتی)
+    // نسخه‌ی 1.3.10: هم‌ترازی صفحه‌ی حافظه‌ی ۱۶KB (16 KB page size) برای arm64-v8a/x86_64 رو پوشش می‌ده -
+    // نسخه‌ی قدیمی‌تر 1.1.1 باعث هشدار «not compatible with 16 KB devices» روی libjingle_peerconnection_so.so می‌شد.
+    // قبل از انتشار نهایی حتماً از mvnrepository.com/artifact/io.getstream/stream-webrtc-android چک کن که
+    // نسخه‌ی جدیدتری منتشر نشده باشه.
+    implementation("io.getstream:stream-webrtc-android:1.3.10")
 }
