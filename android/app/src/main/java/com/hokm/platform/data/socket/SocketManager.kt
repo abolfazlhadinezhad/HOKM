@@ -513,6 +513,23 @@ class SocketManager(private val tokenManager: TokenManager) {
             val reason = args.firstOrNull() as? String ?: "unknown"
             Log.d(TAG, "Disconnected: $reason")
             _isConnected.value = false
+
+            // سرور با disconnect خودکار کاربر رو از کانال ویس هم خارج می‌کنه
+            // (نگاه کن به handleVoiceLeave سمت بک‌اند، صدا زده‌شده از هندلر
+            // socket.on('disconnect')) و به بقیه‌ی اعضا voice:peer_left
+            // می‌فرسته - ولی اون رویدادها طبعاً به خودِ این کلاینتِ قطع‌شده
+            // نمی‌رسن. اگه اینجا voiceWindow/voiceParticipants رو پاک نکنیم،
+            // بعد از reconnect خودکار socket.io (که فقط room:reconnect می‌زنه،
+            // نه voice:join دوباره)، VoiceChatViewModel هم‌چنان isJoined=true
+            // فکر می‌کنه در حالی که PeerConnection های محلی‌اش همه یتیم‌ان
+            // (طرف مقابل‌ها قبلاً بسته‌ونش) - یعنی کاربر بعد از یک قطعی کوتاه
+            // شبکه (خیلی رایج روی موبایل) دکمه‌ی میکروفون رو «متصل» می‌بینه ولی
+            // عملاً نه صدایی می‌فرسته نه می‌گیره، بدون هیچ نشونه‌ای. پاک‌کردن
+            // این دو Flow اینجا باعث می‌شه voiceWindow.collect در
+            // VoiceChatViewModel این تغییر رو به windowOpen=false ببینه و خودش
+            // isJoined رو false کنه + voiceChatManager.leaveAll() رو صدا بزنه.
+            _voiceWindow.value = null
+            _voiceParticipants.value = emptyList()
         }
 
         s.on(SocketEvents.CONNECT_ERROR) { args ->

@@ -1433,6 +1433,29 @@ function handleSocket(socket, io) {
         socket.emit('game:state', engine.getPlayerView(seat.seat));
       }
 
+      // اگه پنجره‌ی ویس این room همین الان باز باشه (مثلاً LOBBY، یا وسط یک
+      // BETWEEN_ROUNDS/MATCH_OVER که هنوز تموم نشده)، باید صریحاً برای همین
+      // کلاینتِ تازه‌reconnect‌شده هم voice:window_open رو دوباره بفرستیم -
+      // چون broadcast اولیه‌ی voice:window_open (که موقع باز شدن اصلی پنجره
+      // رفته بود) قبل از reconnect این سوکت اتفاق افتاده و دیگه هرگز به این
+      // socket.id جدید نمی‌رسه. بدون این، کاربری که وسط یک قطعی کوتاه شبکه
+      // reconnect می‌کنه، نوار ویس‌چتش تا وقتی یک رویداد بعدی (round_over/
+      // match_over دیگه) trigger بشه مخفی می‌مونه، حتی اگه پنجره‌ی فعلی هنوز
+      // کاملاً باز باشه. remainingMs (نه durationMs اولیه) استفاده می‌شه تا
+      // شمارش‌معکوس سمت کلاینت هم درست باشه، نه از نو شروع‌شده.
+      const voiceWindowInfo = voiceService.getWindowInfo(roomId);
+      if (voiceWindowInfo.open) {
+        socket.emit('voice:window_open', {
+          roomId,
+          reason: voiceWindowInfo.reason,
+          durationMs: voiceWindowInfo.remainingMs,
+        });
+        socket.emit('voice:participants', {
+          roomId,
+          participants: voiceService.listParticipants(roomId),
+        });
+      }
+
       // Notify others
       broadcastRoomState(io, roomId);
     } catch (err) {

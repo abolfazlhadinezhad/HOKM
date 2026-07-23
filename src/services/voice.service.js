@@ -30,7 +30,7 @@ const voiceRooms = new Map();
 const voiceWindows = new Map();
 
 function getWindow(roomId) {
-  return voiceWindows.get(roomId) || { open: false, reason: null, closeTimer: null };
+  return voiceWindows.get(roomId) || { open: false, reason: null, closeTimer: null, expiresAt: null };
 }
 
 function clearCloseTimer(roomId) {
@@ -63,7 +63,13 @@ function openVoiceWindow(roomId, reason, durationMs = null, onClose = null) {
       }, durationMs)
     : null;
 
-  voiceWindows.set(roomId, { open: true, reason, closeTimer });
+  // expiresAt (نه durationMs خام) ذخیره می‌شه چون برای resend کردن
+  // voice:window_open موقع room:reconnect به *باقیمانده‌ی* زمان نیاز داریم، نه
+  // مدت اولیه - وگرنه کلاینتی که مثلاً ۷ ثانیه از یک پنجره‌ی ۱۰ثانیه‌ای رو از
+  // دست داده (چون قطع بوده)، موقع وصل‌شدن دوباره یک شمارش‌معکوس ۱۰ثانیه‌ای کامل
+  // می‌بینه.
+  const expiresAt = durationMs ? Date.now() + durationMs : null;
+  voiceWindows.set(roomId, { open: true, reason, closeTimer, expiresAt });
 }
 
 /**
@@ -74,7 +80,7 @@ function openVoiceWindow(roomId, reason, durationMs = null, onClose = null) {
  */
 function closeVoiceWindow(roomId) {
   clearCloseTimer(roomId);
-  voiceWindows.set(roomId, { open: false, reason: null, closeTimer: null });
+  voiceWindows.set(roomId, { open: false, reason: null, closeTimer: null, expiresAt: null });
 
   const evictedUserIds = listParticipants(roomId).map((p) => p.userId);
   clearVoiceRoom(roomId);
@@ -83,6 +89,28 @@ function closeVoiceWindow(roomId) {
 
 function isVoiceWindowOpen(roomId) {
   return getWindow(roomId).open;
+}
+
+/**
+ * اطلاعات کامل پنجره‌ی فعلی یک room رو برمی‌گردونه - برای resend کردن
+ * voice:window_open موقع room:reconnect استفاده می‌شه (نگاه کن به
+ * socketHandler.js). برخلاف isVoiceWindowOpen (که فقط boolean می‌ده)،
+ * reason و remainingMs (زمان *باقیمانده*، نه مدت اولیه‌ی durationMs) رو هم
+ * برمی‌گردونه تا کلاینت reconnect‌شده یک countdown درست (نه از نو شروع‌شده)
+ * ببینه.
+ * @returns {{ open: boolean, reason: string|null, remainingMs: number|null }}
+ */
+function getWindowInfo(roomId) {
+  const window = getWindow(roomId);
+  if (!window.open) {
+    return { open: false, reason: null, remainingMs: null };
+  }
+
+  const remainingMs = window.expiresAt
+    ? Math.max(0, window.expiresAt - Date.now())
+    : null;
+
+  return { open: true, reason: window.reason, remainingMs };
 }
 
 function getOrCreateVoiceRoom(roomId) {
@@ -222,6 +250,7 @@ module.exports = {
   openVoiceWindow,
   closeVoiceWindow,
   isVoiceWindowOpen,
+  getWindowInfo,
   listParticipants,
   getIceServers,
 };

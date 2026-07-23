@@ -28,6 +28,21 @@ class VoiceChatViewModel(application: Application) : AndroidViewModel(applicatio
     private val _uiState = MutableStateFlow(VoiceChatUiState())
     val uiState: StateFlow<VoiceChatUiState> = _uiState
 
+    // پرچم ساده‌ی (نه StateFlow) داخلی - برخلاف _uiState.isJoined که فقط *بعد*
+    // از برگشتن کامل نتیجه‌ی voiceJoin() ست می‌شه، این پرچم همون خط اول
+    // joinVoice() (قبل از هر suspend call ای) true می‌شه. علتش رفع یک race
+    // condition جدیه: بین لحظه‌ای که voiceJoin() باعث می‌شه سرور به بقیه
+    // voice:peer_joined بفرسته (یا حتی زودتر از اون، وقتی connectToExistingParticipants
+    // خودش داره برای اعضای موجود offer می‌فرسته و ممکنه فوراً answer برگرده)
+    // و لحظه‌ای که _uiState.isJoined واقعاً true می‌شد، هر voicePeerJoined یا
+    // voiceSignalReceived ای که می‌رسید - چون این دو Flow، SharedFlow بدون
+    // replay هستن - برای همیشه گم می‌شد (نه فقط دیر پردازش می‌شد). نتیجه‌ی
+    // عملی: توی روم‌های چندنفره که چند نفر تقریباً هم‌زمان وارد ویس می‌شن
+    // (دقیقاً حالت رایج بین دو دست بازی)، بعضی PeerConnection ها برای همیشه
+    // در حالت «منتظر پاسخ» می‌موندن و صدا بین اون دو نفر خاص هیچ‌وقت وصل
+    // نمی‌شد - بدون هیچ خطای قابل‌مشاهده‌ای.
+    private var isJoiningOrJoined = false
+
     init {
         // پنجره‌ی ویس این room همین الان باز/بسته شد (سرور تعیین می‌کنه).
         viewModelScope.launch {
@@ -48,6 +63,7 @@ class VoiceChatViewModel(application: Application) : AndroidViewModel(applicatio
                 // voice:peer_left به بقیه اطلاع داده و PeerConnection ها رو
                 // (سمت اونا) بسته، ولی سمت خودمون هم باید WebRTC رو پاک کنیم.
                 if (wasOpen && !isNowOpen) {
+                    isJoiningOrJoined = false
                     voiceChatManager.leaveAll()
                     _uiState.update {
                         it.copy(isJoined = false, isConnecting = false, participants = emptyList())
@@ -63,10 +79,13 @@ class VoiceChatViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
 
-        // یک peer جدید پیوست - اگه خودمون هم عضو ویس هستیم، منتظر offer ازش می‌مونیم.
+        // یک peer جدید پیوست - اگه خودمون هم عضو ویس هستیم (یا همین الان داریم
+        // join می‌شیم)، منتظر offer ازش می‌مونیم. از isJoiningOrJoined استفاده
+        // می‌کنیم نه _uiState.value.isJoined - نگاه کن به توضیح بالای تعریف اون
+        // پرچم برای دلیل (جلوگیری از race و گم‌شدن این رویداد).
         viewModelScope.launch {
             socketManager.voicePeerJoined.collect { participant ->
-                if (_uiState.value.isJoined) {
+                if (isJoiningOrJoined) {
                     voiceChatManager.onPeerJoined(participant.userId)
                 }
             }
@@ -79,10 +98,14 @@ class VoiceChatViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
 
-        // پیام سیگنالینگ WebRTC از یک peer دیگه.
+        // پیام سیگنالینگ WebRTC از یک peer دیگه. از isJoiningOrJoined استفاده
+        // می‌کنیم نه _uiState.value.isJoined - این مهم‌ترین جای وجود این پرچمه:
+        // درست همین‌جا بود که offer/answer اعضای موجود، وسط خودِ
+        // connectToExistingParticipants (یعنی قبل از این‌که isJoined ست بشه)
+        // می‌رسید و بی‌صدا دور ریخته می‌شد.
         viewModelScope.launch {
             socketManager.voiceSignalReceived.collect { event ->
-                if (_uiState.value.isJoined) {
+                if (isJoiningOrJoined) {
                     voiceChatManager.onSignalReceived(event.fromUserId, event.signal)
                 }
             }
@@ -113,6 +136,11 @@ class VoiceChatViewModel(application: Application) : AndroidViewModel(applicatio
     fun joinVoice() {
         if (_uiState.value.isJoined || _uiState.value.isConnecting) return
 
+        // باید همین‌جا (قبل از هر suspend call ای) true بشه، نه بعد از برگشتن
+        // نتیجه‌ی voiceJoin() - وگرنه هر voice:peer_joined یا voice:signal ای
+        // که همون وسط برسه بی‌صدا دور ریخته می‌شه (نگاه کن به توضیح تعریف
+        // isJoiningOrJoined بالا).
+        isJoiningOrJoined = true
         _uiState.update { it.copy(isConnecting = true, errorMessage = null) }
         viewModelScope.launch {
             try {
@@ -121,6 +149,7 @@ class VoiceChatViewModel(application: Application) : AndroidViewModel(applicatio
                 voiceChatManager.connectToExistingParticipants(result)
                 _uiState.update { it.copy(isJoined = true, isConnecting = false) }
             } catch (e: Exception) {
+                isJoiningOrJoined = false
                 voiceChatManager.leaveAll()
                 _uiState.update {
                     it.copy(isConnecting = false, isJoined = false, errorMessage = e.message ?: "اتصال به ویس‌چت ناموفق بود")
@@ -132,6 +161,7 @@ class VoiceChatViewModel(application: Application) : AndroidViewModel(applicatio
     /** کاربر آگاهانه از کانال ویس خارج شد (بدون ترک room). */
     fun leaveVoice() {
         if (!_uiState.value.isJoined) return
+        isJoiningOrJoined = false
         socketManager.voiceLeave()
         voiceChatManager.leaveAll()
         _uiState.update { it.copy(isJoined = false, isSelfMuted = false, isSelfSpeaking = false) }
