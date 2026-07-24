@@ -12,14 +12,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Phone
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,9 +34,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hokm.platform.ui.theme.Blue500
 import com.hokm.platform.ui.theme.Blue700
@@ -138,97 +132,5 @@ fun LoginScreen(
                 }
             }
         }
-    }
-}
-
-/** هدر مشترک صفحات لاگین/OTP: عنوان «حکم» + زیرنویس + ردیف خال‌های تزئینی. */
-@Composable
-internal fun AuthBrandHeader(subtitle: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = "حکم",
-            fontSize = 40.sp,
-            fontWeight = FontWeight.ExtraBold,
-            color = MaterialTheme.colorScheme.onBackground,
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            val suits = listOf(
-                "♠" to Color(0xFFE2E8F0),
-                "♥" to Color(0xFFDC2626),
-                "♦" to Color(0xFFDC2626),
-                "♣" to Color(0xFFE2E8F0),
-            )
-            suits.forEach { (symbol, color) ->
-                Text(text = symbol, fontSize = 20.sp, color = color, fontWeight = FontWeight.Bold)
-            }
-        }
-        Spacer(modifier = Modifier.height(10.dp))
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-    }
-}
-
-/** دکمه‌ی اصلی گرادیانی مشترک بین لاگین و OTP - تا هر دو صفحه یک زبان بصری داشته باشن. */
-@Composable
-internal fun PrimaryGradientButton(text: String, enabled: Boolean, onClick: () -> Unit) {
-    Card(
-        onClick = onClick,
-        enabled = enabled,
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    if (enabled) {
-                        Brush.linearGradient(colors = listOf(Blue500, Blue700))
-                    } else {
-                        Brush.linearGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.06f), Color.White.copy(alpha = 0.06f)),
-                        )
-                    }
-                )
-                .padding(vertical = 15.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = text,
-                style = MaterialTheme.typography.titleLarge,
-                color = if (enabled) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = FontWeight.Bold,
-            )
-        }
-    }
-}
-
-@Composable
-internal fun AuthErrorBanner(message: String, modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.error.copy(alpha = 0.16f))
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            imageVector = Icons.Filled.ErrorOutline,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.error,
-            modifier = Modifier.size(18.dp),
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = message,
-            color = MaterialTheme.colorScheme.error,
-            style = MaterialTheme.typography.bodySmall,
-        )
     }
 }

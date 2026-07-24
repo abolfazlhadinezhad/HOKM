@@ -9,7 +9,6 @@
 // فعلاً هر ست برد = ۱ امتیاز (کت/حاکم‌کت بعداً اضافه می‌شه).
 
 const { HokmRoundEngine, PHASES } = require('./gameEngine');
-const { nextSeat } = require('./turnOrder');
 
 const SETS_TO_WIN_MATCH = 7;
 
@@ -100,7 +99,12 @@ class HokmMatchEngine {
   /**
    * دور بعدی رو شروع می‌کنه (پخش تکی برای تعیین حاکم جدید). فقط وقتی
    * matchPhase هنوز IN_PROGRESS باشه و دور قبلی ROUND_OVER باشه مجازه.
-   * حاکمِ دور جدید نفر بعد از حاکمِ دور قبلیه (چرخشی، قرارداد رایج).
+   *
+   * طبق قانون رایج حکم، حاکمِ دور جدید عضوی از تیمیه که دور قبل رو برده -
+   * نه چرخشی از حاکم قبلی (که می‌تونست یعنی تیم بازنده دوباره حاکم بشه).
+   * دقیق‌ترین و رایج‌ترین قرارداد: کسی که آخرین دست (تریک) اون دور رو برده
+   * حاکم بعدیه؛ قبلاً اینجا اشتباهاً از nextSeat(previousHakem) استفاده
+   * می‌شد که کاملاً مستقل از این‌که کدوم تیم برده بود عمل می‌کرد.
    *
    * @returns {{ hakemSeat: number, revealSequence: Array }}
    */
@@ -112,11 +116,11 @@ class HokmMatchEngine {
       throw new Error('دور جاری هنوز تموم نشده');
     }
 
-    const previousHakem = this.roundEngine.hakemSeat;
+    const nextHakemSeat = this.roundEngine.roundResult.lastTrickWinnerSeat;
     this.roundNumber += 1;
     this.roundEngine = new HokmRoundEngine({
       rng: this.rng,
-      startSeat: nextSeat(previousHakem),
+      startSeat: nextHakemSeat,
     });
 
     return this.roundEngine.dealForHakem();

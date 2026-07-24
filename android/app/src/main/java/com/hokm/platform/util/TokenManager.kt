@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import java.util.UUID
 
 class TokenManager(context: Context) {
     private val masterKey = MasterKey.Builder(context)
@@ -34,6 +35,24 @@ class TokenManager(context: Context) {
         get() = prefs.getString(KEY_USERNAME, null)
         set(value) = prefs.edit().putString(KEY_USERNAME, value).apply()
 
+    // آیا کاربر جاری مهمانه (بدون شماره‌ی تایید‌شده) یا حساب کامل داره.
+    // بعد از ورود مهمان true، بعد از link کردن شماره یا verify-otp عادی false می‌شه.
+    var isGuest: Boolean
+        get() = prefs.getBoolean(KEY_IS_GUEST, false)
+        set(value) = prefs.edit().putBoolean(KEY_IS_GUEST, value).apply()
+
+    // شناسه‌ی یکتای دستگاه - فقط برای ورود مهمان استفاده می‌شه، اولین بار
+    // که لازم بشه تولید و ذخیره می‌شه و دیگه هیچ‌وقت عوض نمی‌شه؛ همین باعث
+    // می‌شه با نصب مجدد اپ روی همون گوشی (تا وقتی encrypted prefs پاک نشده)
+    // بشه به همون حساب مهمان قبلی وصل شد.
+    fun getOrCreateDeviceId(): String {
+        val existing = prefs.getString(KEY_DEVICE_ID, null)
+        if (existing != null) return existing
+        val newId = UUID.randomUUID().toString()
+        prefs.edit().putString(KEY_DEVICE_ID, newId).apply()
+        return newId
+    }
+
     fun hasTokens(): Boolean {
         return accessToken != null && refreshToken != null
     }
@@ -44,7 +63,13 @@ class TokenManager(context: Context) {
     }
 
     fun clearAll() {
+        // deviceId رو عمداً حفظ می‌کنیم تا بعد از logout، ورود مهمان بعدی
+        // دوباره به همون حساب مهمان وصل بشه به‌جای ساخت یوزر جدید.
+        val deviceId = prefs.getString(KEY_DEVICE_ID, null)
         prefs.edit().clear().apply()
+        if (deviceId != null) {
+            prefs.edit().putString(KEY_DEVICE_ID, deviceId).apply()
+        }
     }
 
     companion object {
@@ -52,5 +77,7 @@ class TokenManager(context: Context) {
         private const val KEY_REFRESH_TOKEN = "refresh_token"
         private const val KEY_USER_ID = "user_id"
         private const val KEY_USERNAME = "username"
+        private const val KEY_IS_GUEST = "is_guest"
+        private const val KEY_DEVICE_ID = "device_id"
     }
 }

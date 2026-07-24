@@ -4,6 +4,16 @@ import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
 
+data class GuestLoginRequest(val deviceId: String)
+data class GuestLoginResponse(
+    val user: UserResponse,
+    val accessToken: String,
+    val refreshToken: String,
+)
+
+data class LinkPhoneRequest(val phoneNumber: String, val code: String)
+data class LinkPhoneResponse(val user: UserResponse)
+
 data class RequestOtpRequest(val phoneNumber: String)
 data class RequestOtpResponse(val message: String, val expiresInSeconds: Int)
 
@@ -19,6 +29,7 @@ data class UserResponse(
     val id: String,
     val username: String,
     val phoneNumber: String?,
+    val isGuest: Boolean = false,
 )
 
 data class RefreshRequest(val refreshToken: String)
@@ -33,12 +44,19 @@ data class MeUser(
     val id: String,
     val username: String,
     val phoneNumber: String?,
+    val isGuest: Boolean = false,
     val createdAt: String?,
     val profile: Any?,
     val currencyWallet: Any?,
 )
 
 interface AuthApi {
+    @POST("auth/guest")
+    suspend fun guestLogin(@Body request: GuestLoginRequest): GuestLoginResponse
+
+    @POST("auth/link-phone")
+    suspend fun linkPhone(@Body request: LinkPhoneRequest): LinkPhoneResponse
+
     @POST("auth/request-otp")
     suspend fun requestOtp(@Body request: RequestOtpRequest): RequestOtpResponse
 

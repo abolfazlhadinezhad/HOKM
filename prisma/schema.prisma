@@ -110,7 +110,7 @@ enum ChatContextType {
 
 model User {
   id           String   @id @default(uuid())
-  phoneNumber  String   @unique // شماره موبایل - برای OTP
+  phoneNumber  String?  @unique // شماره موبایل - برای OTP؛ تا وقتی کاربر مهمانه null هست
   username     String   @unique
   passwordHash String? // در صورت وجود ورود با رمز (اختیاری، اکثراً OTP)
   createdAt    DateTime @default(now())
@@ -119,6 +119,13 @@ model User {
   isActive     Boolean  @default(true)
   isBanned     Boolean  @default(false)
   banReason    String?
+
+  // ورود مهمان (بدون شماره) - فاز ۱۳. deviceId یکتاست تا با نصب مجدد اپ روی
+  // همون گوشی بشه به‌جای ساخت یوزر تکراری، همون حساب مهمان قبلی رو برگردوند.
+  // وقتی کاربر بعداً با OTP شماره‌شو تایید کنه، isGuest false می‌شه و
+  // phoneNumber پر می‌شه؛ deviceId برای تاریخچه دست‌نخورده می‌مونه.
+  isGuest  Boolean @default(false)
+  deviceId String? @unique
 
   // روابط
   profile          Profile?

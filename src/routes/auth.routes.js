@@ -1,5 +1,7 @@
 const express = require('express');
 const {
+  guestLoginHandler,
+  linkPhoneHandler,
   requestOtpHandler,
   verifyOtpHandler,
   refreshHandler,
@@ -10,6 +12,12 @@ const { requireAuth } = require('../middlewares/auth');
 const { signAccessToken } = require('../services/token.service');
 
 const router = express.Router();
+
+// POST /api/auth/guest - ورود مهمان بدون شماره؛ اولین درخواستیه که اپ موقع لانچ می‌زنه
+router.post('/guest', guestLoginHandler);
+
+// POST /api/auth/link-phone - ارتقای حساب مهمان جاری با شماره‌ی تایید‌شده (نیازمند توکن مهمان)
+router.post('/link-phone', requireAuth, linkPhoneHandler);
 
 // POST /api/auth/request-otp - ارسال کد تایید (هم برای ثبت‌نام هم ورود)
 router.post('/request-otp', requestOtpHandler);

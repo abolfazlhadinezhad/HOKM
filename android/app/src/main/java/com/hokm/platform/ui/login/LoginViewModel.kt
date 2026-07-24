@@ -47,4 +47,20 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    /** ارتقای حساب مهمان جاری با شماره‌ی تایید‌شده - از صفحه‌ی پروفایل/تنظیمات صدا زده می‌شه. */
+    fun linkPhone(phoneNumber: String, code: String, onSuccess: () -> Unit) {
+        viewModelScope.launch {
+            isLoading = true
+            errorMessage = null
+            try {
+                authRepository.linkPhone(phoneNumber, code)
+                onSuccess()
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "کد نادرست است"
+            } finally {
+                isLoading = false
+            }
+        }
+    }
 }

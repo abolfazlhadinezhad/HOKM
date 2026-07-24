@@ -2,7 +2,6 @@ package com.hokm.platform.ui.menu
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,27 +13,24 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
-import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Diamond
-import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Groups
-import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.MilitaryTech
 import androidx.compose.material.icons.filled.MonetizationOn
-import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -64,7 +60,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hokm.platform.domain.QueueType
-import com.hokm.platform.domain.RankSummary
 import com.hokm.platform.domain.WalletSummary
 import com.hokm.platform.ui.theme.Blue500
 import com.hokm.platform.ui.theme.Blue700
@@ -73,17 +68,16 @@ import com.hokm.platform.ui.theme.Dark900
 import com.hokm.platform.ui.theme.Green500
 import com.hokm.platform.ui.theme.Yellow400
 
+/**
+ * تب «بازی» (خانه) - اولین چیزیه که کاربر بعد از باز کردن اپ می‌بینه. فقط
+ * شامل راه‌های شروع بازیه؛ رتبه/شاپ/اجتماعی/پروفایل حالا تب‌های جدای خودشونن
+ * (به سبک کلش رویال) و دیگه اینجا تکرار نمی‌شن.
+ */
 @Composable
 fun MenuScreen(
     onNavigateToRoom: (String, String) -> Unit,
     onNavigateToMatchmaking: (QueueType) -> Unit,
-    onNavigateToRank: () -> Unit,
-    onNavigateToWallet: () -> Unit,
-    onNavigateToShop: () -> Unit,
-    onNavigateToFriends: () -> Unit,
-    onNavigateToClan: () -> Unit,
-    onNavigateToMessages: () -> Unit,
-    onLogout: () -> Unit,
+    onSessionExpired: () -> Unit,
     viewModel: MenuViewModel = viewModel(),
 ) {
     var inviteCode by remember { mutableStateOf("") }
@@ -91,7 +85,6 @@ fun MenuScreen(
 
     LaunchedEffect(Unit) {
         viewModel.loadUser()
-        viewModel.loadRankSummary()
         viewModel.loadWallet()
         // شروع گوش‌دادن به دعوت‌های مستقیم room:invite_received (فاز ۱۱) - قبلاً این
         // تابع هیچ‌جا صدا زده نمی‌شد، پس دعوت‌های دوستان هیچ‌وقت به کاربر نمی‌رسید.
@@ -116,7 +109,7 @@ fun MenuScreen(
 
     LaunchedEffect(viewModel.sessionExpired) {
         if (viewModel.sessionExpired) {
-            onLogout()
+            onSessionExpired()
         }
     }
 
@@ -143,41 +136,20 @@ fun MenuScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Spacer(modifier = Modifier.height(48.dp))
+            Spacer(modifier = Modifier.height(28.dp))
 
             BrandHeader()
 
-            Spacer(modifier = Modifier.height(28.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
             UserGreetingCard(
                 username = viewModel.user?.username,
                 isLoading = viewModel.isLoading && viewModel.user == null,
-                rankSummary = viewModel.rankSummary,
                 wallet = viewModel.wallet,
-                onNavigateToRank = onNavigateToRank,
-                onNavigateToWallet = onNavigateToWallet,
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            RankAccessCard(
-                rankSummary = viewModel.rankSummary,
-                onClick = onNavigateToRank,
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            ShopAccessCard(onClick = onNavigateToShop)
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            SocialAccessRow(
-                onNavigateToFriends = onNavigateToFriends,
-                onNavigateToClan = onNavigateToClan,
-                onNavigateToMessages = onNavigateToMessages,
             )
 
             Spacer(modifier = Modifier.height(20.dp))
@@ -227,22 +199,6 @@ fun MenuScreen(
 
             AnimatedVisibility(visible = viewModel.errorMessage != null) {
                 ErrorBanner(message = viewModel.errorMessage ?: "", modifier = Modifier.padding(top = 16.dp))
-            }
-
-            Spacer(modifier = Modifier.weight(1f))
-
-            TextButton(onClick = { viewModel.logout(onLogout) }) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Logout,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "خروج از حساب",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
 
             Spacer(modifier = Modifier.height(24.dp))
@@ -467,10 +423,7 @@ private fun BrandHeader() {
 private fun UserGreetingCard(
     username: String?,
     isLoading: Boolean,
-    rankSummary: RankSummary?,
     wallet: WalletSummary?,
-    onNavigateToRank: () -> Unit,
-    onNavigateToWallet: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -514,44 +467,17 @@ private fun UserGreetingCard(
                     )
                 }
             }
-
-            // بج کوچیک لیگ - با تپ روی نام کاربری/بج، مستقیم به صفحه‌ی آمار/رنک می‌ره.
-            // rankSummary تا وقتی درخواست تموم نشده null هست؛ در اون حالت فقط یک آیکون خنثی نشون داده می‌شه.
-            IconButton(onClick = onNavigateToRank) {
-                if (rankSummary != null) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(rankSummary.tier.color.copy(alpha = 0.18f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.EmojiEvents,
-                            contentDescription = rankSummary.tier.displayName,
-                            tint = rankSummary.tier.color,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                } else {
-                    Icon(
-                        imageVector = Icons.Filled.EmojiEvents,
-                        contentDescription = "رتبه و آمار",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
         }
 
-        // چیپ موجودی سکه/الماس (فاز ۱۰) - با تپ مستقیم به کیف‌پول می‌ره. تا وقتی
-        // wallet لود نشده (null) اصلاً نشون داده نمی‌شه تا جای خالی/صفر گمراه‌کننده نباشه.
+        // چیپ موجودی سکه/الماس - فقط نمایشیه؛ برای جزئیات و شارژ، کاربر تب پروفایل
+        // رو باز می‌کنه. تا وقتی wallet لود نشده (null) اصلاً نشون داده نمی‌شه.
         if (wallet != null) {
             Spacer(modifier = Modifier.height(12.dp))
             Row(
                 modifier = Modifier
+                    .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color.White.copy(alpha = 0.05f))
-                    .clickable(onClick = onNavigateToWallet)
                     .padding(vertical = 8.dp, horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -562,8 +488,6 @@ private fun UserGreetingCard(
                 Icon(imageVector = Icons.Filled.Diamond, contentDescription = null, tint = Blue500, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(text = "${wallet.gemBalance}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onBackground)
-                Spacer(modifier = Modifier.weight(1f))
-                Text(text = "کیف‌پول", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -705,156 +629,6 @@ private fun PlayRankedCard(enabled: Boolean, onClick: () -> Unit) {
         }
     }
 }
-
-/** دسترسی سریع به صفحه‌ی آمار/رنک از منوی اصلی - خلاصه‌ی لیگ و امتیاز جاری رو هم نشون می‌ده. */
-@Composable
-private fun RankAccessCard(rankSummary: RankSummary?, onClick: () -> Unit) {
-    Card(
-        onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.05f)),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 14.dp, horizontal = 18.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background((rankSummary?.tier?.color ?: Color(0xFFCD7F32)).copy(alpha = 0.18f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.EmojiEvents,
-                    contentDescription = null,
-                    tint = rankSummary?.tier?.color ?: Color(0xFFCD7F32),
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            Spacer(modifier = Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "رتبه و آمار من",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = if (rankSummary != null) {
-                        "${rankSummary.tier.displayName} · ${rankSummary.eloScore} امتیاز"
-                    } else {
-                        "دیدن لیگ، امتیاز و لیدربرد"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
-}
-
-/** دسترسی سریع به شاپ از منوی اصلی - خرید طرح کارت، تم میز و بقیه‌ی آیتم‌های تزئینی (فاز ۱۰). */
-@Composable
-private fun ShopAccessCard(onClick: () -> Unit) {
-    Card(
-        onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.05f)),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 14.dp, horizontal = 18.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Blue500.copy(alpha = 0.18f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(imageVector = Icons.Filled.ShoppingBag, contentDescription = null, tint = Blue500, modifier = Modifier.size(20.dp))
-            }
-            Spacer(modifier = Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "شاپ",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = "طرح کارت، تم میز، قاب آواتار و بیشتر",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
-}
-
-/** دسترسی سریع به دوستان، کلن و پیام‌های خصوصی - سه دکمه‌ی کوچیک کنار هم. */
-@Composable
-private fun SocialAccessRow(
-    onNavigateToFriends: () -> Unit,
-    onNavigateToClan: () -> Unit,
-    onNavigateToMessages: () -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        SocialAccessButton(
-            icon = Icons.Filled.Groups,
-            label = "دوستان",
-            modifier = Modifier.weight(1f),
-            onClick = onNavigateToFriends,
-        )
-        SocialAccessButton(
-            icon = Icons.Filled.MilitaryTech,
-            label = "کلن",
-            modifier = Modifier.weight(1f),
-            onClick = onNavigateToClan,
-        )
-        SocialAccessButton(
-            icon = Icons.AutoMirrored.Filled.Chat,
-            label = "پیام‌ها",
-            modifier = Modifier.weight(1f),
-            onClick = onNavigateToMessages,
-        )
-    }
-}
-
-@Composable
-private fun SocialAccessButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    Card(
-        onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.05f)),
-        modifier = modifier,
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Icon(imageVector = icon, contentDescription = label, tint = Blue500, modifier = Modifier.size(20.dp))
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(text = label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onBackground)
-        }
-    }
-}
-
 
 @Composable
 private fun PlayWithBotsCard(enabled: Boolean, onClick: () -> Unit) {

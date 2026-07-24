@@ -10,6 +10,106 @@ const {
 } = require('../services/token.service');
 
 /**
+ * POST /api/auth/guest
+ * body: { deviceId }
+ * ورود مهمان بدون شماره موبایل - اولین چیزیه که اپ موقع باز شدن صداش می‌زنه.
+ * اگه قبلاً با همین deviceId یوزر مهمانی ساخته شده، همون رو برمی‌گردونه (نه
+ * یوزر تازه) تا با نصب مجدد اپ پیشرفت کاربر از دست نره.
+ */
+async function guestLoginHandler(req, res, next) {
+  try {
+    const { deviceId } = req.body;
+    if (!deviceId || typeof deviceId !== 'string') {
+      return res.status(400).json({ error: 'deviceId الزامیه' });
+    }
+
+    let user = await prisma.user.findUnique({ where: { deviceId } });
+
+    if (!user) {
+      const username = await generateUniqueUsername();
+      user = await prisma.user.create({
+        data: {
+          deviceId,
+          username,
+          isGuest: true,
+          profile: { create: {} },
+          currencyWallet: { create: { coinBalance: 500, gemBalance: 0 } },
+        },
+      });
+    }
+
+    if (user.isBanned) {
+      return res.status(403).json({ error: 'این حساب مسدود شده', reason: user.banReason });
+    }
+
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { lastLoginAt: new Date() },
+    });
+
+    const { accessToken, refreshToken } = await issueTokenPair(user);
+
+    return res.status(200).json({
+      user: {
+        id: user.id,
+        username: user.username,
+        phoneNumber: user.phoneNumber,
+        isGuest: user.isGuest,
+      },
+      accessToken,
+      refreshToken,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
+ * POST /api/auth/link-phone
+ * body: { phoneNumber, code }
+ * نیازمند احراز هویت (کاربر مهمان جاری). برخلاف verify-otp، یوزر جدید
+ * نمی‌سازه - همون حساب مهمان فعلی رو با شماره‌ی تایید‌شده «ارتقا» می‌ده تا
+ * سکه/رتبه/دوستان قبلی از دست نره. اگه اون شماره از قبل به یک حساب دیگه
+ * وصل باشه، خطا می‌ده (برای جلوگیری از تصاحب حساب کس دیگه).
+ */
+async function linkPhoneHandler(req, res, next) {
+  try {
+    const { phoneNumber, code } = req.body;
+    const normalized = normalizeIranianPhoneNumber(phoneNumber);
+
+    if (!normalized || !code) {
+      return res.status(400).json({ error: 'شماره موبایل و کد الزامیه' });
+    }
+
+    await verifyOtp(normalized, code);
+
+    const existing = await prisma.user.findUnique({ where: { phoneNumber: normalized } });
+    if (existing && existing.id !== req.user.id) {
+      return res.status(409).json({ error: 'این شماره قبلاً به حساب دیگه‌ای وصل شده' });
+    }
+
+    const user = await prisma.user.update({
+      where: { id: req.user.id },
+      data: { phoneNumber: normalized, isGuest: false },
+    });
+
+    return res.status(200).json({
+      user: {
+        id: user.id,
+        username: user.username,
+        phoneNumber: user.phoneNumber,
+        isGuest: user.isGuest,
+      },
+    });
+  } catch (err) {
+    if (err instanceof OtpError) {
+      return res.status(err.statusCode).json({ error: err.message });
+    }
+    return next(err);
+  }
+}
+
+/**
  * POST /api/auth/request-otp
  * body: { phoneNumber }
  * برای هر دو حالت ثبت‌نام و ورود استفاده می‌شه - فرقی نمی‌کنه کاربر از قبل هست یا نه
@@ -170,6 +270,7 @@ async function meHandler(req, res, next) {
         id: true,
         username: true,
         phoneNumber: true,
+        isGuest: true,
         createdAt: true,
         lastLoginAt: true,
         profile: true,
@@ -188,6 +289,8 @@ async function meHandler(req, res, next) {
 }
 
 module.exports = {
+  guestLoginHandler,
+  linkPhoneHandler,
   requestOtpHandler,
   verifyOtpHandler,
   refreshHandler,

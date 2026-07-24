@@ -59,11 +59,11 @@ describe('HokmMatchEngine', () => {
     expect(engine.matchPhase).toBe(MATCH_PHASES.IN_PROGRESS); // 1 ست کافی نیست برای بردن کل بازی
   });
 
-  test('startNextRound deals a fresh hakem-selection starting from the seat after the previous hakem', () => {
+  test('startNextRound deals a fresh hakem-selection starting from the last trick winner of the previous round', () => {
     const engine = new HokmMatchEngine({ rng: deterministicRng() });
     const { hakemSeat: firstHakem } = engine.dealForHakem();
     engine.chooseHokm(firstHakem, 'HEARTS');
-    playRoundToCompletion(engine);
+    const roundResult = playRoundToCompletion(engine);
 
     expect(engine.roundEngine.phase).toBe(PHASES.ROUND_OVER);
 
@@ -72,8 +72,10 @@ describe('HokmMatchEngine', () => {
 
     expect(engine.roundNumber).toBe(2);
     expect(engine.roundEngine.phase).toBe(PHASES.HOKM_SELECTION);
-    // پخشِ تعیین حاکم دور جدید از نفر بعد از حاکم قبلی شروع می‌شه (چرخشی) - ولی حاکم
-    // واقعی هرکسی می‌تونه باشه که تو این پخش اولین آس رو بیاره.
+    // پخشِ تعیین حاکم دور جدید از seat برنده‌ی آخرین دستِ دور قبل شروع می‌شه
+    // (طبق قانون رایج حکم - نه چرخشی صرف از حاکم قبلی) - ولی حاکم واقعی
+    // هرکسی می‌تونه باشه که تو این پخش اولین آس رو بیاره.
+    expect(roundResult.trickWinnerSeat).toBeDefined();
     expect(typeof secondHakem).toBe('number');
     expect(secondHakem).toBeGreaterThanOrEqual(0);
     expect(secondHakem).toBeLessThan(4);
@@ -83,6 +85,24 @@ describe('HokmMatchEngine', () => {
     const engine = new HokmMatchEngine({ rng: deterministicRng() });
     engine.dealForHakem();
     expect(() => engine.startNextRound()).toThrow();
+  });
+
+  test('next hakem is on the winning team, even when it differs from the seat after the previous hakem', () => {
+    const engine = new HokmMatchEngine({ rng: deterministicRng() });
+    const { hakemSeat: firstHakem } = engine.dealForHakem();
+    engine.chooseHokm(firstHakem, 'HEARTS');
+    const roundResult = playRoundToCompletion(engine);
+
+    const TEAM_OF_SEAT = { 0: 0, 1: 1, 2: 0, 3: 1 };
+    const lastTrickWinnerSeat = roundResult.trickWinnerSeat;
+
+    engine.startNextRound();
+
+    // خود پخش (dealForHakem) تصادفیه، ولی seat شروع اون پخش باید حتماً
+    // برنده‌ی آخرین دست (تریک) دور قبل باشه - یعنی همیشه روی تیم برنده،
+    // نه صرفاً نفر بعد از حاکم قبلی (که می‌تونست تیم بازنده باشه).
+    expect(engine.roundEngine._initialStartSeat).toBe(lastTrickWinnerSeat);
+    expect(TEAM_OF_SEAT[engine.roundEngine._initialStartSeat]).toBe(roundResult.winningTeam);
   });
 
   test('match ends once a team reaches SETS_TO_WIN_MATCH rounds won', () => {

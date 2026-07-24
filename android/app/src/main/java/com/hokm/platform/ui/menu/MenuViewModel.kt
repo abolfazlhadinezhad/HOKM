@@ -7,7 +7,6 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.hokm.platform.HokmApp
-import com.hokm.platform.domain.RankSummary
 import com.hokm.platform.domain.RoomInvite
 import com.hokm.platform.domain.User
 import com.hokm.platform.domain.WalletSummary
@@ -16,7 +15,6 @@ import kotlinx.coroutines.launch
 class MenuViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as HokmApp
     private val authRepository = app.container.authRepository
-    private val rankRepository = app.container.rankRepository
     private val economyRepository = app.container.economyRepository
     private val socketManager = app.container.socketManager
 
@@ -32,13 +30,8 @@ class MenuViewModel(application: Application) : AndroidViewModel(application) {
     var sessionExpired by mutableStateOf(false)
         private set
 
-    // خلاصه‌ی رتبه برای نمایش فشرده در منو - خطای این درخواست عمداً نادیده گرفته
-    // می‌شه (rankSummary همون null می‌مونه) چون نبود این کارت نباید کل منو رو خراب کنه.
-    var rankSummary by mutableStateOf<RankSummary?>(null)
-        private set
-
-    // موجودی سکه/الماس برای نمایش فشرده تو منو (فاز ۱۰) - مثل rankSummary، خطای
-    // این درخواست عمداً بی‌سروصدا نادیده گرفته می‌شه؛ نبودش نباید کل منو رو خراب کنه.
+    // موجودی سکه/الماس برای نمایش فشرده تو منو (فاز ۱۰) - خطای این درخواست عمداً
+    // بی‌سروصدا نادیده گرفته می‌شه؛ نبودش نباید کل منو رو خراب کنه.
     var wallet by mutableStateOf<WalletSummary?>(null)
         private set
 
@@ -113,16 +106,6 @@ class MenuViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun loadRankSummary() {
-        viewModelScope.launch {
-            try {
-                rankSummary = rankRepository.getMyRank()
-            } catch (_: Exception) {
-                // Best effort - کارت رنک تو منو صرفاً یه پیش‌نمایشه، شکست خوردنش نباید مانع بقیه‌ی منو بشه.
-            }
-        }
-    }
-
     fun loadWallet() {
         viewModelScope.launch {
             try {
@@ -160,14 +143,6 @@ class MenuViewModel(application: Application) : AndroidViewModel(application) {
             } finally {
                 isLoading = false
             }
-        }
-    }
-
-    fun logout(onLogout: () -> Unit) {
-        viewModelScope.launch {
-            socketManager.disconnect()
-            authRepository.logout()
-            onLogout()
         }
     }
 }

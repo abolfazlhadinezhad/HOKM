@@ -1,11 +1,17 @@
 package com.hokm.platform.ui.navigation
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -14,246 +20,125 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.hokm.platform.HokmApp
 import com.hokm.platform.domain.QueueType
-import com.hokm.platform.ui.chat.ClanChatScreen
-import com.hokm.platform.ui.chat.DirectChatScreen
-import com.hokm.platform.ui.chat.DirectMessagesScreen
-import com.hokm.platform.ui.clan.ClanScreen
-import com.hokm.platform.ui.friends.FriendsScreen
 import com.hokm.platform.ui.game.GameScreen
-import com.hokm.platform.ui.login.LoginScreen
-import com.hokm.platform.ui.login.OtpScreen
+import com.hokm.platform.ui.main.MainTabScreen
 import com.hokm.platform.ui.matchmaking.MatchmakingScreen
-import com.hokm.platform.ui.menu.MenuScreen
-import com.hokm.platform.ui.rank.RankScreen
 import com.hokm.platform.ui.room.RoomScreen
-import com.hokm.platform.ui.shop.ShopScreen
+import com.hokm.platform.ui.settings.LinkPhoneOtpScreen
+import com.hokm.platform.ui.settings.LinkPhoneScreen
+import com.hokm.platform.ui.theme.Dark900
 import com.hokm.platform.ui.wallet.GemStoreScreen
 import com.hokm.platform.ui.wallet.WalletScreen
-import java.net.URLDecoder
 import java.net.URLEncoder
 
 object Routes {
-    const val LOGIN = "login"
-    const val OTP = "otp/{phoneNumber}"
-    const val MENU = "menu"
+    const val HOME = "home"
     const val ROOM = "room/{roomId}?mode={mode}"
     const val GAME = "game/{roomId}"
-    const val RANK = "rank"
     const val MATCHMAKING = "matchmaking/{queueType}"
     const val WALLET = "wallet"
-    const val SHOP = "shop"
-    const val GEM_STORE = "gem_store"
-    const val FRIENDS = "friends"
-    const val CLAN = "clan"
-    const val DIRECT_MESSAGES = "direct_messages"
-    const val DIRECT_CHAT = "direct_chat/{userId}?displayName={displayName}"
-    const val CLAN_CHAT = "clan_chat/{clanId}?clanName={clanName}"
+    const val SHOP_GEM_STORE = "gem_store"
+    const val LINK_PHONE = "link_phone"
+    const val LINK_PHONE_OTP = "link_phone_otp/{phoneNumber}"
 
-    fun otp(phoneNumber: String) = "otp/$phoneNumber"
     // mode مثلاً "AI"، "CASUAL"، "MATCHMAKING_CASUAL" یا "MATCHMAKING_RANKED" - برای
     // این‌که RoomScreen بدونه آیا اتاق سریع در برابر ربات‌ها یا حاصل صف matchmaking
     // هست (که باید اتاق انتظار/کد دعوت رو نشون نده و مستقیم بره تو بازی) یا نه.
     fun room(roomId: String, mode: String = "CASUAL") = "room/$roomId?mode=$mode"
     fun game(roomId: String) = "game/$roomId"
     fun matchmaking(queueType: QueueType) = "matchmaking/${queueType.raw}"
-    fun directChat(userId: String, displayName: String) =
-        "direct_chat/$userId?displayName=${URLEncoder.encode(displayName, "UTF-8")}"
-    fun clanChat(clanId: String, clanName: String) =
-        "clan_chat/$clanId?clanName=${URLEncoder.encode(clanName, "UTF-8")}"
+    fun linkPhoneOtp(phoneNumber: String) =
+        "link_phone_otp/${URLEncoder.encode(phoneNumber, "UTF-8")}"
 }
 
+/**
+ * ریشه‌ی ناوبری اپ. برخلاف قبل که همیشه با صفحه‌ی لاگین شروع می‌شد، الان اپ
+ * مستقیم بعد از لانچ می‌ره تو بازی: اگه توکن ذخیره‌شده نباشه، اول به‌صورت
+ * خودکار (بدون هیچ فرم یا ورودی از کاربر) با ورود مهمان یک حساب می‌سازه، بعد
+ * مستقیم HOME (تب‌های اصلی، شامل «بازی») باز می‌شه. ورود واقعی با شماره فقط
+ * از تب پروفایل، هر وقت خودِ کاربر خواست، در دسترسه.
+ */
 @Composable
 fun HokmNavGraph() {
     val navController = rememberNavController()
     val app = LocalContext.current.applicationContext as HokmApp
-    var startDestination by remember { mutableStateOf<String?>(null) }
+    var isReady by remember { mutableStateOf(false) }
+    // هر بار که این کلید عوض بشه (مثلاً بعد از logout یا انقضای توکن)، دوباره
+    // isReady=false می‌شه و LaunchedEffect زیر از نو یک ورود مهمان می‌زنه - این
+    // تنها راهیه که کاربر بدون دیدن هیچ فرمی همیشه یه حساب معتبر داشته باشه.
+    var reAuthKey by remember { mutableStateOf(0) }
 
-    // اگه توکن معتبر از قبل ذخیره شده، مستقیم برو منو - نیازی به لاگین دوباره نیست
-    LaunchedEffect(Unit) {
-        startDestination = if (app.container.tokenManager.hasTokens()) {
-            Routes.MENU
-        } else {
-            Routes.LOGIN
+    LaunchedEffect(reAuthKey) {
+        isReady = false
+        if (!app.container.tokenManager.hasTokens()) {
+            try {
+                app.container.authRepository.loginAsGuest()
+            } catch (_: Exception) {
+                // شکست ورود مهمان (مثلاً بی‌اینترنتی موقع اولین اجرا) - همچنان وارد
+                // HOME می‌شیم؛ صفحات داخلی که به توکن نیاز دارن با sessionExpired
+                // دوباره همین جریان رو (با تغییر reAuthKey) راه می‌ندازن.
+            }
         }
+        isReady = true
     }
 
-    if (startDestination == null) return
+    if (!isReady) {
+        Box(
+            modifier = Modifier.fillMaxSize().background(Dark900),
+            contentAlignment = Alignment.Center,
+        ) {
+            CircularProgressIndicator()
+        }
+        return
+    }
 
-    NavHost(
-        navController = navController,
-        startDestination = startDestination!!,
-    ) {
-        composable(Routes.LOGIN) {
-            LoginScreen(
-                onOtpSent = { phoneNumber ->
-                    navController.navigate(Routes.otp(phoneNumber))
-                },
-                onLoginSuccess = {
-                    navController.navigate(Routes.MENU) {
-                        popUpTo(Routes.LOGIN) { inclusive = true }
-                    }
+    NavHost(navController = navController, startDestination = Routes.HOME) {
+        composable(Routes.HOME) {
+            MainTabScreen(
+                onNavigateToRoom = { roomId, mode -> navController.navigate(Routes.room(roomId, mode)) },
+                onNavigateToMatchmaking = { queueType -> navController.navigate(Routes.matchmaking(queueType)) },
+                onNavigateToWallet = { navController.navigate(Routes.WALLET) },
+                onNavigateToGemStore = { navController.navigate(Routes.SHOP_GEM_STORE) },
+                onNavigateToLinkPhone = { navController.navigate(Routes.LINK_PHONE) },
+                onSessionExpired = {
+                    // توکن دیگه معتبر نیست (یا کاربر دستی خروج زد) - به‌جای برگردوندن
+                    // به یک فرم لاگین، بی‌صدا یه حساب مهمان تازه می‌سازیم و همینجا
+                    // تو HOME می‌مونیم؛ کاربر اصلاً نباید حس کنه از اپ بیرون رفته.
+                    navController.navigate(Routes.HOME) { popUpTo(0) { inclusive = true } }
+                    reAuthKey++
                 },
             )
         }
 
+        composable(Routes.LINK_PHONE) {
+            LinkPhoneScreen(
+                onBack = { navController.popBackStack() },
+                onPhoneVerified = { phoneNumber -> navController.navigate(Routes.linkPhoneOtp(phoneNumber)) },
+            )
+        }
+
         composable(
-            route = Routes.OTP,
+            route = Routes.LINK_PHONE_OTP,
             arguments = listOf(navArgument("phoneNumber") { type = NavType.StringType }),
         ) { backStackEntry ->
             val phoneNumber = backStackEntry.arguments?.getString("phoneNumber") ?: ""
-            OtpScreen(
+            LinkPhoneOtpScreen(
                 phoneNumber = phoneNumber,
-                onLoginSuccess = {
-                    navController.navigate(Routes.MENU) {
-                        popUpTo(Routes.LOGIN) { inclusive = true }
-                    }
-                },
-            )
-        }
-
-        composable(Routes.MENU) {
-            MenuScreen(
-                onNavigateToRoom = { roomId, mode ->
-                    navController.navigate(Routes.room(roomId, mode))
-                },
-                onNavigateToMatchmaking = { queueType ->
-                    navController.navigate(Routes.matchmaking(queueType))
-                },
-                onNavigateToRank = {
-                    navController.navigate(Routes.RANK)
-                },
-                onNavigateToWallet = {
-                    navController.navigate(Routes.WALLET)
-                },
-                onNavigateToShop = {
-                    navController.navigate(Routes.SHOP)
-                },
-                onNavigateToFriends = {
-                    navController.navigate(Routes.FRIENDS)
-                },
-                onNavigateToClan = {
-                    navController.navigate(Routes.CLAN)
-                },
-                onNavigateToMessages = {
-                    navController.navigate(Routes.DIRECT_MESSAGES)
-                },
-                onLogout = {
-                    navController.navigate(Routes.LOGIN) {
-                        popUpTo(0) { inclusive = true }
-                    }
-                },
-            )
-        }
-
-        composable(Routes.FRIENDS) {
-            FriendsScreen(
                 onBack = { navController.popBackStack() },
-                onOpenDirectChat = { userId, displayName ->
-                    navController.navigate(Routes.directChat(userId, displayName))
-                },
-            )
-        }
-
-        composable(Routes.CLAN) {
-            ClanScreen(
-                onBack = { navController.popBackStack() },
-                onOpenClanChat = { clanId, clanName ->
-                    navController.navigate(Routes.clanChat(clanId, clanName))
-                },
-            )
-        }
-
-        composable(Routes.DIRECT_MESSAGES) {
-            DirectMessagesScreen(
-                onBack = { navController.popBackStack() },
-                onOpenConversation = { userId, displayName ->
-                    navController.navigate(Routes.directChat(userId, displayName))
-                },
-            )
-        }
-
-        composable(
-            route = Routes.DIRECT_CHAT,
-            arguments = listOf(
-                navArgument("userId") { type = NavType.StringType },
-                navArgument("displayName") {
-                    type = NavType.StringType
-                    defaultValue = ""
-                },
-            ),
-        ) { backStackEntry ->
-            val userId = backStackEntry.arguments?.getString("userId") ?: ""
-            val displayNameRaw = backStackEntry.arguments?.getString("displayName") ?: ""
-            val displayName = try {
-                URLDecoder.decode(displayNameRaw, "UTF-8")
-            } catch (e: Exception) {
-                displayNameRaw
-            }
-            DirectChatScreen(
-                otherUserId = userId,
-                otherDisplayName = displayName.ifBlank { "کاربر" },
-                onBack = { navController.popBackStack() },
-            )
-        }
-
-        composable(
-            route = Routes.CLAN_CHAT,
-            arguments = listOf(
-                navArgument("clanId") { type = NavType.StringType },
-                navArgument("clanName") {
-                    type = NavType.StringType
-                    defaultValue = ""
-                },
-            ),
-        ) { backStackEntry ->
-            val clanId = backStackEntry.arguments?.getString("clanId") ?: ""
-            val clanNameRaw = backStackEntry.arguments?.getString("clanName") ?: ""
-            val clanName = try {
-                URLDecoder.decode(clanNameRaw, "UTF-8")
-            } catch (e: Exception) {
-                clanNameRaw
-            }
-            ClanChatScreen(
-                clanId = clanId,
-                clanName = clanName.ifBlank { "کلن" },
-                onBack = { navController.popBackStack() },
-            )
-        }
-
-        composable(Routes.RANK) {
-            RankScreen(
-                onBack = { navController.popBackStack() },
+                onLinked = { navController.popBackStack(Routes.HOME, inclusive = false) },
             )
         }
 
         composable(Routes.WALLET) {
             WalletScreen(
                 onBack = { navController.popBackStack() },
-                onNavigateToShop = {
-                    navController.navigate(Routes.SHOP)
-                },
-                onNavigateToGemStore = {
-                    navController.navigate(Routes.GEM_STORE)
-                },
+                onNavigateToShop = { navController.popBackStack(Routes.HOME, inclusive = false) },
+                onNavigateToGemStore = { navController.navigate(Routes.SHOP_GEM_STORE) },
             )
         }
 
-        composable(Routes.SHOP) {
-            ShopScreen(
-                onBack = { navController.popBackStack() },
-                onNavigateToWallet = {
-                    navController.navigate(Routes.WALLET)
-                },
-                onNavigateToGemStore = {
-                    navController.navigate(Routes.GEM_STORE)
-                },
-            )
-        }
-
-        composable(Routes.GEM_STORE) {
-            GemStoreScreen(
-                onBack = { navController.popBackStack() },
-            )
+        composable(Routes.SHOP_GEM_STORE) {
+            GemStoreScreen(onBack = { navController.popBackStack() })
         }
 
         composable(
@@ -266,15 +151,11 @@ fun HokmNavGraph() {
             MatchmakingScreen(
                 queueType = queueType,
                 onMatchFound = { roomId ->
-                    // MATCHMAKING رو از پشته حذف می‌کنیم - با دکمه‌ی Back از RoomScreen
-                    // نباید کاربر به صفحه‌ی جست‌وجوی «مرده» برگرده.
                     navController.navigate(Routes.room(roomId, roomMode)) {
                         popUpTo(Routes.MATCHMAKING) { inclusive = true }
                     }
                 },
-                onCancel = {
-                    navController.popBackStack()
-                },
+                onCancel = { navController.popBackStack() },
             )
         }
 
@@ -282,10 +163,7 @@ fun HokmNavGraph() {
             route = Routes.ROOM,
             arguments = listOf(
                 navArgument("roomId") { type = NavType.StringType },
-                navArgument("mode") {
-                    type = NavType.StringType
-                    defaultValue = "CASUAL"
-                },
+                navArgument("mode") { type = NavType.StringType; defaultValue = "CASUAL" },
             ),
         ) { backStackEntry ->
             val roomId = backStackEntry.arguments?.getString("roomId") ?: ""
@@ -294,15 +172,11 @@ fun HokmNavGraph() {
                 roomId = roomId,
                 mode = mode,
                 onGameStarted = { gameRoomId ->
-                    // ROOM رو از پشته حذف می‌کنیم، وگرنه با دکمه‌ی Back از GameScreen
-                    // به یک RoomScreen «مرده» با state قدیمی برمی‌گردیم.
                     navController.navigate(Routes.game(gameRoomId)) {
                         popUpTo(Routes.ROOM) { inclusive = true }
                     }
                 },
-                onLeaveRoom = {
-                    navController.popBackStack()
-                },
+                onLeaveRoom = { navController.popBackStack() },
             )
         }
 
@@ -311,12 +185,7 @@ fun HokmNavGraph() {
             arguments = listOf(navArgument("roomId") { type = NavType.StringType }),
         ) { backStackEntry ->
             val roomId = backStackEntry.arguments?.getString("roomId") ?: ""
-            GameScreen(
-                roomId = roomId,
-                onLeaveGame = {
-                    navController.popBackStack()
-                },
-            )
+            GameScreen(roomId = roomId, onLeaveGame = { navController.popBackStack() })
         }
     }
 }

@@ -545,8 +545,10 @@ private fun SeatGrid(
                         isYou = seatInfo?.isYou == true,
                         isHost = seatNumber == 0,
                         isBot = seatInfo?.isBot == true,
-                        // میزبان می‌تونه فقط صندلی‌های خالی رو با ربات پر کنه؛ صندلی خودش (seat 0) هیچ‌وقت خالی نیست
-                        canAddBot = isHost && seatInfo?.username == null,
+                        // میزبان می‌تونه فقط صندلی‌های خالی رو با ربات پر کنه؛ صندلی خودش (seat 0)
+                        // هیچ‌وقت خالی نیست. صندلی‌هایی که از قبل با ربات پر شدن (isBot=true) هم
+                        // نباید دوباره «قابل افزودن» نشون داده بشن، حتی اگه username همچنان null باشه.
+                        canAddBot = isHost && seatInfo?.username == null && seatInfo?.isBot != true,
                         onAddBot = { onAddBot(seatNumber) },
                         modifier = Modifier.weight(1f),
                     )
@@ -567,7 +569,11 @@ private fun SeatTile(
     onAddBot: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val occupied = playerName != null
+    // یک صندلی «اشغال‌شده»ست اگه یا بازیکن واقعی توش باشه (playerName != null) یا
+    // ربات (isBot=true) - بک‌اند برای صندلی‌های ربات همیشه displayName را null
+    // می‌فرسته، پس تکیه‌ی صرف به playerName باعث می‌شد صندلی‌های پرِ ربات به‌اشتباه
+    // «خالی» و قابل «افزودن ربات» دوباره نشون داده بشن.
+    val occupied = playerName != null || isBot
     val pulse = rememberInfiniteTransition(label = "emptySeatPulse")
     val pulseAlpha by pulse.animateFloat(
         initialValue = 0.35f,
@@ -649,7 +655,7 @@ private fun SeatTile(
         }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = playerName ?: if (canAddBot) "افزودن ربات" else "صندلی ${seatNumber + 1} خالی",
+            text = playerName ?: if (isBot) "ربات" else if (canAddBot) "افزودن ربات" else "صندلی ${seatNumber + 1} خالی",
             style = MaterialTheme.typography.bodySmall,
             color = if (occupied) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,

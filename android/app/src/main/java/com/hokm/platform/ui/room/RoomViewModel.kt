@@ -108,7 +108,14 @@ class RoomViewModel(application: Application) : AndroidViewModel(application) {
                     botDifficulty = seat.botDifficulty,
                 )
             },
-            playerCount = seats.count { it.username != null },
+            // صندلی «پرشده» رو با userId می‌سنجیم، نه username. قبلاً از
+            // count { it.username != null } استفاده می‌شد، ولی برای صندلی‌های ربات
+            // (mode=AI) سرور همیشه displayName/username رو null می‌فرسته - در نتیجه
+            // playerCount هیچ‌وقت به ۴ نمی‌رسید و "بازی سریع با ربات" برای همیشه
+            // روی «در حال آماده‌سازی میز...» گیر می‌کرد، چون شرط playerCount==4 در
+            // RoomScreen هیچ‌وقت برقرار نمی‌شد. userId برای ربات‌ها هم پر می‌شه،
+            // پس معیار درستِ «صندلی اشغال‌شده» همینه.
+            playerCount = seats.count { it.userId != null },
             gameStarted = false,
         )
     }

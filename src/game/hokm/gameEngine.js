@@ -186,6 +186,9 @@ class HokmRoundEngine {
         tricksWon: this.scoreState.tricksWon,
         hakemSeat: this.hakemSeat,
         hokmSuit: this.hokmSuit,
+        // برنده‌ی آخرین دست (تریک) این دور - طبق قانون رایج حکم، حاکم دور بعد
+        // همین بازیکنه (نه چرخشی از حاکم قبلی). نگاه کن به matchEngine.startNextRound.
+        lastTrickWinnerSeat: winningSeat,
       };
 
       return {
