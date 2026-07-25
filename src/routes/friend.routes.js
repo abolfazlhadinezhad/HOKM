@@ -1,5 +1,6 @@
 const express = require('express');
 const {
+  searchUsersHandler,
   sendFriendRequestHandler,
   acceptFriendRequestHandler,
   declineFriendRequestHandler,
@@ -16,6 +17,9 @@ const router = express.Router();
 
 // همه‌ی route های دوستی نیازمند لاگین هستن
 router.use(requireAuth);
+
+// GET /api/friends/search?q=&limit= - جست‌وجوی کاربر بر اساس username (برای پیدا کردن userId واقعی)
+router.get('/search', searchUsersHandler);
 
 // GET /api/friends - لیست دوستان کاربر جاری
 router.get('/', listFriendsHandler);

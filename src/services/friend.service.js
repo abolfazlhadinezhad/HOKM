@@ -265,9 +265,85 @@ async function blockUser({ blockerId, blockedUserId }) {
   });
 }
 
+/**
+ * جست‌وجوی کاربر بر اساس username - برای این‌که کاربر بتونه با یوزرنیم (که
+ * قابل‌دیدن و به‌اشتراک‌گذاریه) طرف مقابل رو پیدا کنه و درخواست دوستی بفرسته،
+ * بدون این‌که مجبور باشه UUID خام کاربر رو دستی بگیره/بفرسته.
+ *
+ * وضعیت رابطه با هر نتیجه هم برمی‌گرده (NONE/FRIENDS/REQUEST_SENT/REQUEST_RECEIVED)
+ * تا سمت کلاینت بشه دکمه‌ی درست (افزودن/در انتظار/از قبل دوست) رو نشون داد.
+ */
+async function searchUsers({ query, currentUserId, limit = 20 }) {
+  if (!query || !query.trim()) return [];
+
+  const users = await prisma.user.findMany({
+    where: {
+      username: { contains: query.trim(), mode: 'insensitive' },
+      id: { not: currentUserId },
+    },
+    orderBy: { username: 'asc' },
+    take: Math.min(limit, 50),
+    select: {
+      id: true,
+      username: true,
+      lastLoginAt: true,
+      profile: { select: { displayName: true, avatarUrl: true } },
+    },
+  });
+
+  if (users.length === 0) return [];
+
+  const userIds = users.map((u) => u.id);
+
+  const [friendships, outgoingRequests, incomingRequests] = await Promise.all([
+    prisma.friendship.findMany({
+      where: {
+        OR: [
+          { userAId: currentUserId, userBId: { in: userIds } },
+          { userBId: currentUserId, userAId: { in: userIds } },
+        ],
+      },
+    }),
+    prisma.friendRequest.findMany({
+      where: { senderId: currentUserId, receiverId: { in: userIds }, status: 'PENDING' },
+    }),
+    prisma.friendRequest.findMany({
+      where: { senderId: { in: userIds }, receiverId: currentUserId, status: 'PENDING' },
+    }),
+  ]);
+
+  const friendIds = new Set(friendships.map((f) => (f.userAId === currentUserId ? f.userBId : f.userAId)));
+  const outgoingIds = new Set(outgoingRequests.map((r) => r.receiverId));
+  const incomingRequestByUserId = new Map(incomingRequests.map((r) => [r.senderId, r.id]));
+
+  return users.map((u) => {
+    let relationship = 'NONE';
+    let incomingRequestId = null;
+    if (friendIds.has(u.id)) {
+      relationship = 'FRIENDS';
+    } else if (outgoingIds.has(u.id)) {
+      relationship = 'REQUEST_SENT';
+    } else if (incomingRequestByUserId.has(u.id)) {
+      relationship = 'REQUEST_RECEIVED';
+      incomingRequestId = incomingRequestByUserId.get(u.id);
+    }
+
+    return {
+      userId: u.id,
+      username: u.username,
+      displayName: u.profile?.displayName || u.username,
+      avatarUrl: u.profile?.avatarUrl || null,
+      lastLoginAt: u.lastLoginAt,
+      relationship,
+      incomingRequestId,
+    };
+  });
+}
+
 module.exports = {
   FriendError,
   areFriends,
+  searchUsers,
   sendFriendRequest,
   respondToFriendRequest,
   cancelFriendRequest,

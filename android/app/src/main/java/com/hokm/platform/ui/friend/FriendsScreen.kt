@@ -77,7 +77,6 @@ fun FriendsScreen(
         viewModel.loadInitial()
     }
 
-    var addFriendId by remember { mutableStateOf("") }
     var showAddFriend by remember { mutableStateOf(false) }
 
     Box(
@@ -88,19 +87,30 @@ fun FriendsScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             FriendsScreenHeader(
                 onBack = onBack,
-                onAddFriend = { showAddFriend = !showAddFriend },
+                onAddFriend = {
+                    showAddFriend = !showAddFriend
+                    if (!showAddFriend) viewModel.clearSearch()
+                },
             )
 
             AnimatedVisibility(visible = showAddFriend) {
-                AddFriendRow(
-                    value = addFriendId,
-                    onValueChange = { addFriendId = it },
-                    isLoading = viewModel.isLoading,
-                    onSend = {
-                        viewModel.sendFriendRequest(addFriendId)
-                        addFriendId = ""
-                    },
-                )
+                Column {
+                    AddFriendSearchRow(
+                        value = viewModel.searchQuery,
+                        onValueChange = viewModel::updateSearchQuery,
+                        isSearching = viewModel.isSearching,
+                        onSearch = viewModel::searchUsers,
+                    )
+                    if (viewModel.searchQuery.isNotBlank()) {
+                        SearchResultsList(
+                            results = viewModel.searchResults,
+                            isSearching = viewModel.isSearching,
+                            pendingId = viewModel.pendingId,
+                            onSend = { viewModel.sendFriendRequest(it.userId) },
+                            onAccept = { it.incomingRequestId?.let(viewModel::acceptRequest) },
+                        )
+                    }
+                }
             }
 
             FriendsTabRow(
@@ -224,11 +234,11 @@ private fun FriendsScreenHeader(onBack: () -> Unit, onAddFriend: () -> Unit) {
 }
 
 @Composable
-private fun AddFriendRow(
+private fun AddFriendSearchRow(
     value: String,
     onValueChange: (String) -> Unit,
-    isLoading: Boolean,
-    onSend: () -> Unit,
+    isSearching: Boolean,
+    onSearch: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -240,19 +250,113 @@ private fun AddFriendRow(
             value = value,
             onValueChange = onValueChange,
             modifier = Modifier.weight(1f),
-            placeholder = { Text("شناسه‌ی کاربری دوستت رو وارد کن") },
+            placeholder = { Text("نام کاربری دوستت رو جست‌وجو کن (مثلاً player_244140)") },
             singleLine = true,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                imeAction = androidx.compose.ui.text.input.ImeAction.Search,
+            ),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { onSearch() }),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedTextColor = MaterialTheme.colorScheme.onBackground,
                 unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
             ),
         )
         Spacer(modifier = Modifier.width(8.dp))
-        TextButton(onClick = onSend, enabled = value.isNotBlank() && !isLoading) {
-            if (isLoading) {
+        TextButton(onClick = onSearch, enabled = value.isNotBlank() && !isSearching) {
+            if (isSearching) {
                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
             } else {
-                Text("ارسال")
+                Text("جست‌وجو")
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchResultsList(
+    results: List<com.hokm.platform.domain.UserSearchResult>,
+    isSearching: Boolean,
+    pendingId: String?,
+    onSend: (com.hokm.platform.domain.UserSearchResult) -> Unit,
+    onAccept: (com.hokm.platform.domain.UserSearchResult) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (!isSearching && results.isEmpty()) {
+            Text(
+                text = "کاربری با این نام پیدا نشد",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 8.dp),
+            )
+        } else {
+            results.forEach { user ->
+                SearchResultRow(
+                    user = user,
+                    isPending = pendingId == user.userId,
+                    onSend = { onSend(user) },
+                    onAccept = { onAccept(user) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchResultRow(
+    user: com.hokm.platform.domain.UserSearchResult,
+    isPending: Boolean,
+    onSend: () -> Unit,
+    onAccept: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White.copy(alpha = 0.05f))
+            .padding(vertical = 10.dp, horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AvatarBubble(letter = user.displayName.take(1))
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = user.displayName,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = "@${user.username}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        if (isPending) {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+        } else {
+            when (user.relationship) {
+                com.hokm.platform.domain.RelationshipStatus.FRIENDS -> Text(
+                    text = "دوست هستید",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                com.hokm.platform.domain.RelationshipStatus.REQUEST_SENT -> Text(
+                    text = "در انتظار پاسخ",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                com.hokm.platform.domain.RelationshipStatus.REQUEST_RECEIVED -> TextButton(onClick = onAccept) {
+                    Text("قبول درخواست", color = Green500)
+                }
+                com.hokm.platform.domain.RelationshipStatus.NONE -> IconButton(onClick = onSend) {
+                    Icon(imageVector = Icons.Filled.PersonAdd, contentDescription = "افزودن دوست", tint = Blue500)
+                }
             }
         }
     }

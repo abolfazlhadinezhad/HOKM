@@ -11,6 +11,20 @@ data class Friend(
     val lastLoginAt: String?,
 )
 
+/** وضعیت رابطه‌ی کاربر جاری با یک نتیجه‌ی جست‌وجو. */
+enum class RelationshipStatus { NONE, FRIENDS, REQUEST_SENT, REQUEST_RECEIVED }
+
+/** یک نتیجه‌ی جست‌وجوی کاربر بر اساس username (خروجی GET /api/friends/search). */
+data class UserSearchResult(
+    val userId: String,
+    val username: String,
+    val displayName: String,
+    val avatarUrl: String?,
+    val lastLoginAt: String?,
+    val relationship: RelationshipStatus,
+    val incomingRequestId: String?,
+)
+
 /** جهت یک درخواست دوستی نسبت به کاربر جاری. */
 enum class FriendRequestDirection { INCOMING, OUTGOING }
 

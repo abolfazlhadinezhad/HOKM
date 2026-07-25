@@ -9,6 +9,8 @@ import androidx.lifecycle.viewModelScope
 import com.hokm.platform.HokmApp
 import com.hokm.platform.domain.Friend
 import com.hokm.platform.domain.FriendRequestInfo
+import com.hokm.platform.domain.RelationshipStatus
+import com.hokm.platform.domain.UserSearchResult
 import kotlinx.coroutines.launch
 
 enum class FriendsTab { FRIENDS, REQUESTS }
@@ -33,7 +35,7 @@ class FriendsViewModel(application: Application) : AndroidViewModel(application)
     var isLoading by mutableStateOf(false)
         private set
 
-    /** userId ای که الان یک عملیات (قبول/رد/حذف/بلاک) روش در حال اجراست - برای لودینگ فقط همون ردیف. */
+    /** userId ای که الان یک عملیات (قبول/رد/حذف/بلاک/ارسال درخواست) روش در حال اجراست - برای لودینگ فقط همون ردیف. */
     var pendingId by mutableStateOf<String?>(null)
         private set
 
@@ -41,6 +43,17 @@ class FriendsViewModel(application: Application) : AndroidViewModel(application)
         private set
 
     var successMessage by mutableStateOf<String?>(null)
+        private set
+
+    // ===================== جست‌وجوی کاربر با username (برای افزودن دوست) =====================
+
+    var searchQuery by mutableStateOf("")
+        private set
+
+    var searchResults by mutableStateOf<List<UserSearchResult>>(emptyList())
+        private set
+
+    var isSearching by mutableStateOf(false)
         private set
 
     init {
@@ -111,19 +124,58 @@ class FriendsViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun updateSearchQuery(query: String) {
+        searchQuery = query
+        if (query.isBlank()) searchResults = emptyList()
+    }
+
+    /**
+     * جست‌وجوی کاربر بر اساس username - چون userId خام (UUID) جایی به کاربر
+     * نشون داده نمی‌شه، این تنها راهیه که می‌شه طرف مقابل رو با چیزی که واقعاً
+     * می‌بینه (username مثل player_244140) پیدا کرد و بعد با userId واقعی‌ش
+     * (که سرور برمی‌گردونه) درخواست دوستی فرستاد.
+     */
+    fun searchUsers() {
+        val query = searchQuery.trim()
+        if (query.isEmpty()) {
+            searchResults = emptyList()
+            return
+        }
+        viewModelScope.launch {
+            isSearching = true
+            errorMessage = null
+            try {
+                searchResults = friendRepository.searchUsers(query)
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "خطا در جست‌وجوی کاربر"
+            } finally {
+                isSearching = false
+            }
+        }
+    }
+
+    fun clearSearch() {
+        searchQuery = ""
+        searchResults = emptyList()
+    }
+
     fun sendFriendRequest(receiverId: String) {
         if (receiverId.isBlank()) return
         viewModelScope.launch {
-            isLoading = true
+            pendingId = receiverId
             errorMessage = null
             try {
                 friendRepository.sendFriendRequest(receiverId.trim())
                 successMessage = "درخواست دوستی ارسال شد"
+                // نتیجه‌ی همین کاربر توی لیست جست‌وجو رو به‌روز کن تا دکمه بلافاصله «در انتظار پاسخ» بشه
+                searchResults = searchResults.map {
+                    if (it.userId == receiverId) it.copy(relationship = RelationshipStatus.REQUEST_SENT) else it
+                }
                 loadOutgoingRequests()
             } catch (e: Exception) {
                 errorMessage = e.message ?: "خطا در ارسال درخواست دوستی"
             } finally {
-                isLoading = false
+                pendingId = null
             }
         }
     }

@@ -3,6 +3,24 @@
 const friendService = require('../services/friend.service');
 
 /**
+ * GET /api/friends/search?q=&limit=
+ * جست‌وجوی کاربر بر اساس username - برای پیدا کردن userId واقعی طرف مقابل.
+ */
+async function searchUsersHandler(req, res, next) {
+  try {
+    const { q, limit } = req.query;
+    const users = await friendService.searchUsers({
+      query: q,
+      currentUserId: req.user.id,
+      limit: limit ? parseInt(limit, 10) : undefined,
+    });
+    return res.status(200).json({ users });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
  * POST /api/friends/requests
  * body: { receiverId }
  */
@@ -130,6 +148,7 @@ async function blockUserHandler(req, res, next) {
 }
 
 module.exports = {
+  searchUsersHandler,
   sendFriendRequestHandler,
   acceptFriendRequestHandler,
   declineFriendRequestHandler,

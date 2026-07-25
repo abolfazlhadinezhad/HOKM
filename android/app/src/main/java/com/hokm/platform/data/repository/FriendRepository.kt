@@ -5,11 +5,19 @@ import com.hokm.platform.data.remote.FriendApi
 import com.hokm.platform.data.remote.FriendDto
 import com.hokm.platform.data.remote.FriendRequestDto
 import com.hokm.platform.data.remote.SendFriendRequestBody
+import com.hokm.platform.data.remote.UserSearchResultDto
 import com.hokm.platform.domain.Friend
 import com.hokm.platform.domain.FriendRequestDirection
 import com.hokm.platform.domain.FriendRequestInfo
+import com.hokm.platform.domain.RelationshipStatus
+import com.hokm.platform.domain.UserSearchResult
 
 class FriendRepository(private val friendApi: FriendApi) {
+
+    suspend fun searchUsers(query: String): List<UserSearchResult> {
+        if (query.isBlank()) return emptyList()
+        return friendApi.searchUsers(query.trim()).users.map { it.toDomain() }
+    }
 
     suspend fun listFriends(): List<Friend> = friendApi.listFriends().friends.map { it.toDomain() }
 
@@ -43,6 +51,16 @@ class FriendRepository(private val friendApi: FriendApi) {
         friendApi.blockUser(BlockUserBody(userId))
     }
 }
+
+private fun UserSearchResultDto.toDomain() = UserSearchResult(
+    userId = userId,
+    username = username,
+    displayName = displayName,
+    avatarUrl = avatarUrl,
+    lastLoginAt = lastLoginAt,
+    relationship = runCatching { RelationshipStatus.valueOf(relationship) }.getOrDefault(RelationshipStatus.NONE),
+    incomingRequestId = incomingRequestId,
+)
 
 private fun FriendDto.toDomain() = Friend(
     friendshipId = friendshipId,

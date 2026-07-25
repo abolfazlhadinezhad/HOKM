@@ -596,11 +596,18 @@ function handleSocket(socket, io) {
     }
   });
 
-  socket.on('room:leave', async () => {
+  socket.on('room:leave', async (data, callback) => {
+    // پشتیبانی از فراخوانی بدون آرگومان (کلاینت‌های قدیمی‌تر) - اگه اولین
+    // پارامتر تابع باشه یعنی callback رو به جای data فرستادن.
+    if (typeof data === 'function') {
+      callback = data;
+    }
     try {
       const session = roomManager.getSession(socket.id);
       if (!session) {
-        return emitError(socket, 'You are not in any room', 'NOT_IN_ROOM');
+        emitError(socket, 'You are not in any room', 'NOT_IN_ROOM');
+        if (typeof callback === 'function') callback({ error: 'You are not in any room' });
+        return;
       }
 
       const { roomId, seat } = session;
@@ -626,8 +633,11 @@ function handleSocket(socket, io) {
 
         broadcastRoomState(io, roomId);
       }
+
+      if (typeof callback === 'function') callback({ ok: true });
     } catch (err) {
       emitError(socket, err.message, 'LEAVE_ROOM_FAILED');
+      if (typeof callback === 'function') callback({ error: err.message });
     }
   });
 

@@ -5,6 +5,7 @@ import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.Path
+import retrofit2.http.Query
 
 // ============================================================================
 // DTOs - دقیقاً معادل خروجی JSON کنترلرهای src/controllers/friend.controller.js
@@ -52,7 +53,25 @@ data class FriendRequestsListResponse(val requests: List<FriendRequestDto>)
 
 data class BlockUserBody(val userId: String)
 
+/** یک نتیجه‌ی جست‌وجوی کاربر بر اساس username (خروجی GET /api/friends/search). */
+data class UserSearchResultDto(
+    val userId: String,
+    val username: String,
+    val displayName: String,
+    val avatarUrl: String?,
+    val lastLoginAt: String?,
+    /** یکی از: NONE, FRIENDS, REQUEST_SENT, REQUEST_RECEIVED */
+    val relationship: String,
+    val incomingRequestId: String?,
+)
+
+data class UserSearchResponse(val users: List<UserSearchResultDto>)
+
 interface FriendApi {
+    /** GET /api/friends/search?q=&limit= - جست‌وجوی کاربر بر اساس username */
+    @GET("friends/search")
+    suspend fun searchUsers(@Query("q") query: String, @Query("limit") limit: Int = 20): UserSearchResponse
+
     /** GET /api/friends - لیست کامل دوستان کاربر جاری */
     @GET("friends")
     suspend fun listFriends(): FriendsListResponse
