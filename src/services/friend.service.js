@@ -162,26 +162,48 @@ async function cancelFriendRequest({ requestId, senderId }) {
  * لیست درخواست‌های دوستی دریافتی که هنوز منتظر پاسخن.
  */
 async function listIncomingRequests({ userId }) {
-  return prisma.friendRequest.findMany({
+  const requests = await prisma.friendRequest.findMany({
     where: { receiverId: userId, status: 'PENDING' },
     orderBy: { createdAt: 'desc' },
     include: {
       sender: { select: { id: true, username: true, profile: { select: { displayName: true, avatarUrl: true } } } },
     },
   });
+
+  // فرانت‌اند (FriendsPage.jsx) فیلدهای مسطح requestId/userId/username/displayName
+  // رو مستقیم روی آبجکت می‌خونه، نه یک ردیف خام Prisma با id و sender تودرتو -
+  // بدون این map، r.requestId همیشه undefined بود و acceptRequest(undefined)/
+  // declineRequest(undefined) به سمت سرور می‌رفت (همون خطای «قبول درخواست»).
+  return requests.map((r) => ({
+    requestId: r.id,
+    userId: r.sender.id,
+    username: r.sender.username,
+    displayName: r.sender.profile?.displayName || r.sender.username,
+    avatarUrl: r.sender.profile?.avatarUrl || null,
+    createdAt: r.createdAt,
+  }));
 }
 
 /**
  * لیست درخواست‌های دوستی ارسالی که هنوز پاسخ داده نشدن.
  */
 async function listOutgoingRequests({ userId }) {
-  return prisma.friendRequest.findMany({
+  const requests = await prisma.friendRequest.findMany({
     where: { senderId: userId, status: 'PENDING' },
     orderBy: { createdAt: 'desc' },
     include: {
       receiver: { select: { id: true, username: true, profile: { select: { displayName: true, avatarUrl: true } } } },
     },
   });
+
+  return requests.map((r) => ({
+    requestId: r.id,
+    userId: r.receiver.id,
+    username: r.receiver.username,
+    displayName: r.receiver.profile?.displayName || r.receiver.username,
+    avatarUrl: r.receiver.profile?.avatarUrl || null,
+    createdAt: r.createdAt,
+  }));
 }
 
 /**

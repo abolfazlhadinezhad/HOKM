@@ -73,20 +73,16 @@ private fun FriendDto.toDomain() = Friend(
 )
 
 /**
- * برای INCOMING، «طرف مقابل» یعنی فرستنده (sender)؛ برای OUTGOING یعنی گیرنده (receiver).
- * بک‌اند همیشه یکی از این دو رو include می‌کنه (نگاه کن به friend.service.js)، پس
- * fallback به username/id خالی عملاً هیچ‌وقت اتفاق نمی‌افته - فقط برای type-safety اینجاست.
+ * بک‌اند خودش «طرف مقابل» رو resolve کرده (سمت سرور، در friend.service.js) و یک شکل
+ * flat برمی‌گردونه - نه ردیف خام Prisma. پس دیگه نیازی به تشخیص sender/receiver اینجا نیست.
  */
-private fun FriendRequestDto.toDomain(direction: FriendRequestDirection): FriendRequestInfo {
-    val other = if (direction == FriendRequestDirection.INCOMING) sender else receiver
-    val otherUserId = if (direction == FriendRequestDirection.INCOMING) senderId else receiverId
-    return FriendRequestInfo(
-        requestId = id,
+private fun FriendRequestDto.toDomain(direction: FriendRequestDirection): FriendRequestInfo =
+    FriendRequestInfo(
+        requestId = requestId,
         direction = direction,
-        otherUserId = otherUserId,
-        username = other?.username ?: "",
-        displayName = other?.profile?.displayName ?: other?.username ?: "",
-        avatarUrl = other?.profile?.avatarUrl,
+        otherUserId = userId,
+        username = username,
+        displayName = displayName,
+        avatarUrl = avatarUrl,
         createdAt = createdAt,
     )
-}

@@ -29,8 +29,28 @@ export default function RoomPage() {
   // می‌شه، این race رو کاملاً می‌بنده - برخلاف خوندن state از استور که تئوریاً
   // می‌تونه با یک broadcastRoomState دیرهنگام از سرور بازنویسی/ری‌است بشه.
   const navigatingToGameRef = useRef(false);
+  // React.StrictMode (توسعه) هر افکت رو mount → cleanup → mount دوباره اجرا
+  // می‌کنه - همه‌شون synchronous و توی همون tick. بدون این ref، cleanup پایین
+  // بی‌قید-وشرط leaveRoom() واقعی رو صدا می‌زد: سمت سرور صندلی‌مون خالی/با
+  // ربات پر می‌شد (تو room های AI که همه‌ی صندلی‌ها ربات‌ان، یعنی میزبانیِ
+  // seat 0 به یک ربات منتقل می‌شد) و mount دوباره فقط با یک seat غیرِمیزبان
+  // rejoin می‌کرد - دقیقاً همون چیزی که باعث «روم پیدا نمیشه»/«روم فوله» بعد
+  // از «بازی با ربات» می‌شد (و چون رفرش دوباره همین race رو تکرار می‌کنه،
+  // گاهی شانسی درست می‌شد). leaveRoom رو با یک تایمر صفرثانیه‌ای عقب می‌ندازیم؛
+  // اگه mount بعدی (چه StrictMode چه یک remount واقعیِ فوری) همون tick قبل
+  // از اجرای تایمر برسه، لغوش می‌کنه - وگرنه (unmount واقعی) طبق معمول اجرا می‌شه.
+  const pendingLeaveTimerRef = useRef(null);
+  // وقتی کاربر آگاهانه از دکمه‌ی بازگشت/انصراف خارج می‌شه، leaveRoom() همون‌جا
+  // صدا زده می‌شه (بدون تاخیر ۰ثانیه‌ای بالا) - این ref جلوی این رو می‌گیره که
+  // cleanup دوباره یک room:leave تکراری (که سمت سرور NOT_IN_ROOM خطا می‌ده) بفرسته.
+  const explicitLeaveRef = useRef(false);
 
   useEffect(() => {
+    if (pendingLeaveTimerRef.current) {
+      clearTimeout(pendingLeaveTimerRef.current);
+      pendingLeaveTimerRef.current = null;
+    }
+
     // اگه همین کلاینت تازه خودش این room رو ساخته (مثلاً حالت AI که مستقیم از
     // MenuPage به اینجا navigate می‌شه)، سوکت از قبل توی این room هست و
     // room:state هم قبلاً دریافت شده. صدا زدن دوباره‌ی room:join در این حالت
@@ -51,9 +71,11 @@ export default function RoomPage() {
       // نباید room:leave بفرستیم - وگرنه سرور صندلی‌مون رو خالی/با ربات
       // جایگزین می‌کنه و GamePage با NO_SEAT مواجه می‌شه. این چک از یک ref
       // می‌خونه که synchronous ست شده، نه از یک re-render دیرهنگام.
-      if (!navigatingToGameRef.current) {
+      if (navigatingToGameRef.current || explicitLeaveRef.current) return;
+      pendingLeaveTimerRef.current = setTimeout(() => {
+        pendingLeaveTimerRef.current = null;
         socketManager.leaveRoom();
-      }
+      }, 0);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomId]);
@@ -75,6 +97,7 @@ export default function RoomPage() {
   }, [justCopied]);
 
   function handleLeave() {
+    explicitLeaveRef.current = true;
     socketManager.leaveRoom();
     navigate(-1);
   }
@@ -93,6 +116,7 @@ export default function RoomPage() {
         isMatchmaking={isMatchmakingRoom}
         errorMessage={errorMessage}
         onCancel={() => {
+          explicitLeaveRef.current = true;
           socketManager.leaveRoom();
           navigate(-1);
         }}

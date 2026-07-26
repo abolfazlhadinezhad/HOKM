@@ -32,6 +32,12 @@ export default function GamePage() {
 
   useEffect(() => {
     socketManager.connect();
+    // اگه از قبل (مثلاً همین الان از RoomPage) تو همین room هستیم، room:reconnect
+    // زدن فقط یک round-trip اضافه‌ست و پنجره‌ی race با بقیه‌ی room:state هایی که
+    // ممکنه هم‌زمان در حال رسیدن باشن رو بازتر می‌کنه - فقط وقتی واقعاً لازمه
+    // (رفرش صفحه، یا ورود مستقیم به این مسیر) reconnect بزن.
+    if (socketManager.currentRoomId === roomId) return;
+
     // اتصال اولیه ممکنه sync نباشه (هنوز connect نشده)، پس هم موقع connect شدن
     // (از طریق _setupListeners) و هم فوری (اگه از قبل connected بوده) رجوین می‌کنیم.
     if (socketManager.isConnected()) {

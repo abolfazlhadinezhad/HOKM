@@ -22,21 +22,40 @@ data class FriendProfileRefDto(
     val avatarUrl: String?,
 )
 
-/** یک ردیف خام FriendRequest همراه با include سمت سرور (sender یا receiver). */
+/**
+ * شکل واقعی خروجی friend.service.js برای درخواست‌های دوستی (incoming/outgoing) - flat،
+ * نه ردیف خام Prisma. سرور خودش این مپ رو انجام می‌ده (نگاه کن به listIncomingRequests/
+ * listOutgoingRequests در friend.service.js)، پس فیلدهای این DTO باید دقیقاً با اون یکی باشه؛
+ * وگرنه id/sender/receiver توی JSON پیدا نمی‌شن و مقداردهی‌شون null می‌مونه.
+ */
 data class FriendRequestDto(
-    val id: String,
-    val senderId: String,
-    val receiverId: String,
-    val status: String,
+    val requestId: String,
+    val userId: String,
+    val username: String,
+    val displayName: String,
+    val avatarUrl: String?,
     val createdAt: String,
-    val respondedAt: String?,
-    val sender: FriendUserRefDto? = null,
-    val receiver: FriendUserRefDto? = null,
+)
+
+/**
+ * شکل خروجی sendFriendRequest/respondToFriendRequest در friend.service.js: اونجا
+ * ردیف خام Prisma برگردونده می‌شه (id/senderId/receiverId/status/...)، نه شکل flat
+ * که در FriendRequestDto بالا داریم. فعلاً Android این فیلد request رو اصلاً نمی‌خونه
+ * (فقط برای side-effect صداش می‌زنه و بعد لیست‌ها رو دوباره fetch می‌کنه)، پس همه‌چیز
+ * اینجا nullable/پیش‌فرض هست تا اگه یه روز خونده شد، کرش نکنه.
+ */
+data class RawFriendRequestDto(
+    val id: String? = null,
+    val senderId: String? = null,
+    val receiverId: String? = null,
+    val status: String? = null,
+    val createdAt: String? = null,
+    val respondedAt: String? = null,
 )
 
 data class SendFriendRequestBody(val receiverId: String)
-data class SendFriendRequestResponse(val request: FriendRequestDto, val autoAccepted: Boolean? = null)
-data class RespondFriendRequestResponse(val request: FriendRequestDto)
+data class SendFriendRequestResponse(val request: RawFriendRequestDto? = null, val autoAccepted: Boolean? = null)
+data class RespondFriendRequestResponse(val request: RawFriendRequestDto? = null)
 
 data class FriendDto(
     val friendshipId: String,

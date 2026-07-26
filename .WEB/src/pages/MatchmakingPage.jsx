@@ -13,10 +13,21 @@ export default function MatchmakingPage() {
   const [uiState, setUiState] = useState('SEARCHING'); // SEARCHING | ERROR
   const [errorMessage, setErrorMessage] = useState(null);
   const pollingRef = useRef(null);
+  // مثل navigatingToGameRef در RoomPage.jsx - وقتی داریم به‌خاطر پیدا شدن
+  // مسابقه به /room/:roomId می‌ریم، نباید همزمان از صف خارج بشیم.
+  const navigatingToRoomRef = useRef(false);
+  // مثل pendingLeaveTimerRef در RoomPage.jsx - جلوی leave+rejoin تکراری
+  // به‌خاطر mount→cleanup→mount دوباره‌ی React.StrictMode رو می‌گیره.
+  const pendingLeaveTimerRef = useRef(null);
 
   const roomMode = queueType === 'RANKED' ? 'MATCHMAKING_RANKED' : 'MATCHMAKING_CASUAL';
 
   useEffect(() => {
+    if (pendingLeaveTimerRef.current) {
+      clearTimeout(pendingLeaveTimerRef.current);
+      pendingLeaveTimerRef.current = null;
+    }
+
     setUiState('SEARCHING');
     socketManager.connect();
     socketManager
@@ -27,7 +38,14 @@ export default function MatchmakingPage() {
         setErrorMessage(e.message || 'خطا در پیوستن به صف');
       });
 
-    return () => stopPolling();
+    return () => {
+      stopPolling();
+      if (navigatingToRoomRef.current) return;
+      pendingLeaveTimerRef.current = setTimeout(() => {
+        pendingLeaveTimerRef.current = null;
+        socketManager.leaveMatchmakingQueue(queueType);
+      }, 0);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queueType]);
 
@@ -56,6 +74,7 @@ export default function MatchmakingPage() {
       stopPolling();
       const roomId = useRoomStore.getState().roomState?.roomId;
       if (roomId) {
+        navigatingToRoomRef.current = true;
         navigate(`/room/${roomId}?mode=${roomMode}`, { replace: true });
       }
     },
@@ -67,6 +86,7 @@ export default function MatchmakingPage() {
     (state) => {
       if (state && uiState === 'SEARCHING') {
         stopPolling();
+        navigatingToRoomRef.current = true;
         navigate(`/room/${state.roomId}?mode=${roomMode}`, { replace: true });
       }
     },

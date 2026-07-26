@@ -247,6 +247,57 @@ describe('friend.service — listFriends', () => {
   });
 });
 
+describe('friend.service — listIncomingRequests', () => {
+  test('هر درخواست رو به شکل مسطح با requestId/userId/username/displayName برمی‌گردونه (نه ردیف خام Prisma با id/sender تودرتو)', async () => {
+    prisma.friendRequest.findMany.mockResolvedValue([
+      {
+        id: 'req1',
+        createdAt: new Date('2026-01-01'),
+        sender: { id: 'u2', username: 'ali', profile: { displayName: 'علی', avatarUrl: 'a.png' } },
+      },
+      {
+        id: 'req2',
+        createdAt: new Date('2026-01-02'),
+        sender: { id: 'u3', username: 'reza', profile: null },
+      },
+    ]);
+
+    const requests = await friendService.listIncomingRequests({ userId: 'u1' });
+
+    expect(prisma.friendRequest.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { receiverId: 'u1', status: 'PENDING' } }),
+    );
+    expect(requests).toHaveLength(2);
+    expect(requests[0]).toMatchObject({ requestId: 'req1', userId: 'u2', username: 'ali', displayName: 'علی', avatarUrl: 'a.png' });
+    // بدون profile - fallback به username، و بدون id خام Prisma
+    expect(requests[1]).toMatchObject({ requestId: 'req2', userId: 'u3', username: 'reza', displayName: 'reza', avatarUrl: null });
+    expect(requests[1].id).toBeUndefined();
+    expect(requests[1].sender).toBeUndefined();
+  });
+});
+
+describe('friend.service — listOutgoingRequests', () => {
+  test('هر درخواست رو به شکل مسطح با requestId/userId/username/displayName برمی‌گردونه', async () => {
+    prisma.friendRequest.findMany.mockResolvedValue([
+      {
+        id: 'req5',
+        createdAt: new Date('2026-01-03'),
+        receiver: { id: 'u9', username: 'sara', profile: { displayName: 'سارا', avatarUrl: null } },
+      },
+    ]);
+
+    const requests = await friendService.listOutgoingRequests({ userId: 'u1' });
+
+    expect(prisma.friendRequest.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { senderId: 'u1', status: 'PENDING' } }),
+    );
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({ requestId: 'req5', userId: 'u9', username: 'sara', displayName: 'سارا' });
+    expect(requests[0].id).toBeUndefined();
+    expect(requests[0].receiver).toBeUndefined();
+  });
+});
+
 describe('friend.service — removeFriend', () => {
   test('friendship و درخواست‌های مرتبط (هر دو جهت) حذف می‌شن', async () => {
     prisma.$transaction.mockImplementation(async (fn) => {
