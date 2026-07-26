@@ -77,16 +77,16 @@ export default function LinkPhonePage() {
           <>
             <input
               value={code}
-              onChange={(e) => setCode(e.target.value)}
-              placeholder="123456"
+              onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 5))}
+              placeholder="12345"
               dir="ltr"
-              maxLength={6}
+              maxLength={5}
               className="w-full rounded-xl border border-white/15 bg-transparent px-4 py-3 text-center text-2xl tracking-[0.5em] text-light-100 outline-none focus:border-blue-500"
             />
             <Button
               variant="primary"
               className="mt-5 w-full py-3.5"
-              disabled={isLoading || code.length < 4}
+              disabled={isLoading || code.length !== 5}
               onClick={handleVerify}
             >
               {isLoading ? <Spinner size={18} className="mx-auto" /> : 'تایید'}

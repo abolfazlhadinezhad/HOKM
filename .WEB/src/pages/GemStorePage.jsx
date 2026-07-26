@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { paymentApi, walletApi } from '../api/economy';
 import { Spinner, ErrorBanner } from '../components/ui';
@@ -10,12 +10,24 @@ export default function GemStorePage() {
   const [isLoading, setIsLoading] = useState(false);
   const [pendingId, setPendingId] = useState(null);
   const [errorMessage, setErrorMessage] = useState(null);
+  const [isAwaitingPayment, setIsAwaitingPayment] = useState(false);
 
-  useEffect(() => {
-    walletApi
+  // رفرنس تب پرداخت باز شده - برای تشخیص بسته شدنش (معادل وب تشخیص callback
+  // در PaymentWebViewOverlay سمت اندروید). چون تب پرداخت روی دامنه‌ی دیگری
+  // (زرین‌پال/سرور) هست، به خاطر same-origin policy نمی‌تونیم URL داخلش رو
+  // بخونیم - پس «بسته شدن تب» رو به‌عنوان نشونه‌ی «کاربر فرآیند رو تموم کرده»
+  // در نظر می‌گیریم و موجودی رو دوباره از سرور می‌خونیم.
+  const paymentTabRef = useRef(null);
+
+  function loadWallet() {
+    return walletApi
       .getMyWallet()
       .then(({ data }) => setWallet(data))
       .catch(() => {});
+  }
+
+  useEffect(() => {
+    loadWallet();
     setIsLoading(true);
     paymentApi
       .listGemPackages()
@@ -23,6 +35,29 @@ export default function GemStorePage() {
       .catch((e) => setErrorMessage(e.response?.data?.error || 'خطا در دریافت بسته‌ها'))
       .finally(() => setIsLoading(false));
   }, []);
+
+  useEffect(() => {
+    if (!isAwaitingPayment) return undefined;
+
+    // تب پرداخت بسته شد - یعنی کاربر پرداخت رو (موفق یا ناموفق) تموم کرده.
+    const pollClosed = setInterval(() => {
+      if (paymentTabRef.current?.closed) {
+        setIsAwaitingPayment(false);
+        paymentTabRef.current = null;
+        loadWallet();
+      }
+    }, 1000);
+
+    // اگه کاربر بدون بستن تب پرداخت به این تب برگرده (مثلاً با alt+tab)، بازم
+    // موجودی رو رفرش می‌کنیم - سرور تا اون لحظه احتمالاً callback رو گرفته.
+    const onFocus = () => loadWallet();
+    window.addEventListener('focus', onFocus);
+
+    return () => {
+      clearInterval(pollClosed);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [isAwaitingPayment]);
 
   async function buyPackage(pkg) {
     setPendingId(pkg.id);
@@ -32,7 +67,10 @@ export default function GemStorePage() {
       if (data.paymentUrl) {
         // درگاه پرداخت (زرین‌پال) در یک تب جدید باز می‌شه - سرور خودش callback رو
         // می‌گیره و verify می‌کنه؛ کاربر بعد از پرداخت به صفحه‌ی نتیجه‌ی سرور می‌رسه.
-        window.open(data.paymentUrl, '_blank', 'noopener,noreferrer');
+        // بعد از بسته شدن اون تب (یا برگشت کاربر به این تب)، موجودی رو خودکار
+        // رفرش می‌کنیم - معادل وب رفتار WebView callback سمت اندروید.
+        paymentTabRef.current = window.open(data.paymentUrl, '_blank', 'noopener,noreferrer');
+        setIsAwaitingPayment(true);
       }
     } catch (e) {
       setErrorMessage(e.response?.data?.error || 'خطا در ایجاد درخواست پرداخت');
@@ -55,6 +93,13 @@ export default function GemStorePage() {
           </span>
         )}
       </div>
+
+      {isAwaitingPayment && (
+        <div className="mb-3 flex items-center gap-2 rounded-xl bg-blue-500/10 px-3.5 py-2.5 text-sm text-blue-400">
+          <Spinner size={16} />
+          در انتظار تکمیل پرداخت... با بستن تب پرداخت، موجودی به‌روزرسانی می‌شود
+        </div>
+      )}
 
       {isLoading ? (
         <div className="flex justify-center py-16">

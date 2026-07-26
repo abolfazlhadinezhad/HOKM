@@ -20,9 +20,12 @@ export default function ClanPage() {
   const [errorMessage, setErrorMessage] = useState(null);
   const [successMessage, setSuccessMessage] = useState(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
+  const [weeklyLeaderboard, setWeeklyLeaderboard] = useState(null);
 
   useEffect(() => {
     loadMyClan();
+    loadWeeklyLeaderboard();
   }, []);
 
   useEffect(() => {
@@ -54,6 +57,15 @@ export default function ClanPage() {
       });
   }
 
+  // لیدربرد هفتگی اختیاریه - خطاش نباید کل صفحه رو بلوکه کنه (معادل
+  // ClanViewModel.loadWeeklyLeaderboard سمت اندروید که خطا رو بی‌صدا نادیده می‌گیره).
+  function loadWeeklyLeaderboard() {
+    clanApi
+      .getWeeklyLeaderboard()
+      .then(({ data }) => setWeeklyLeaderboard(data))
+      .catch(() => {});
+  }
+
   function searchClans() {
     setIsSearching(true);
     clanApi
@@ -77,6 +89,7 @@ export default function ClanPage() {
   }
 
   async function leaveClan() {
+    setShowLeaveConfirm(false);
     setIsLoading(true);
     try {
       const { data } = await clanApi.leave();
@@ -90,16 +103,48 @@ export default function ClanPage() {
     }
   }
 
+  async function refreshClanDetails() {
+    if (!myClan) return;
+    try {
+      const { data } = await clanApi.getDetails(myClan.id);
+      setClanDetails(data);
+    } catch {
+      // بی‌صدا - لیست اعضا در رفرش بعدی به‌روز می‌شه
+    }
+  }
+
   async function kickMember(targetUserId) {
     setPendingTargetId(targetUserId);
     try {
       await clanApi.kickMember(targetUserId);
-      if (myClan) {
-        const { data } = await clanApi.getDetails(myClan.id);
-        setClanDetails(data);
-      }
+      await refreshClanDetails();
     } catch (e) {
       setErrorMessage(e.response?.data?.error || 'خطا در اخراج عضو');
+    } finally {
+      setPendingTargetId(null);
+    }
+  }
+
+  async function setMemberRole(targetUserId, role) {
+    setPendingTargetId(targetUserId);
+    try {
+      await clanApi.setMemberRole(targetUserId, role);
+      await refreshClanDetails();
+    } catch (e) {
+      setErrorMessage(e.response?.data?.error || 'خطا در تغییر نقش');
+    } finally {
+      setPendingTargetId(null);
+    }
+  }
+
+  async function transferLeadership(targetUserId) {
+    setPendingTargetId(targetUserId);
+    try {
+      await clanApi.transferLeadership(targetUserId);
+      setSuccessMessage('رهبری کلن منتقل شد');
+      loadMyClan();
+    } catch (e) {
+      setErrorMessage(e.response?.data?.error || 'خطا در انتقال رهبری');
     } finally {
       setPendingTargetId(null);
     }
@@ -121,7 +166,11 @@ export default function ClanPage() {
   }
 
   const myRole = myClan?.myRole;
+  // canManageMembers دقیقاً مثل اندروید فقط برای رهبره، نه معاون - این محدودیت
+  // عمدیه (نگاه کن به ClanViewModel.canManageMembers).
   const isLeader = myRole === 'LEADER';
+  const canManageMembers = isLeader;
+  const myWeeklyScore = weeklyLeaderboard?.entries?.find((e) => e.clanId === myClan?.id);
 
   return (
     <div className="min-h-full bg-gradient-to-b from-dark-900 to-dark-800 px-5 pb-8">
@@ -148,10 +197,17 @@ export default function ClanPage() {
                 <div className="text-lg font-bold text-light-100">
                   {myClan.name} <span className="text-light-300">[{myClan.tag}]</span>
                 </div>
-                <div className="text-sm text-light-300">{CLAN_ROLES[myRole] || myRole}</div>
+                <div className="text-sm text-light-300">
+                  {clanDetails?.members?.length ?? 0}/{myClan.capacity} عضو · نقش تو: {CLAN_ROLES[myRole] || myRole}
+                </div>
               </div>
             </div>
             {myClan.description && <div className="mt-3 text-sm text-light-300">{myClan.description}</div>}
+            {myWeeklyScore && (
+              <div className="mt-3 flex items-center gap-1.5 text-sm text-accentyellow-400">
+                🏆 رتبه‌ی هفتگی #{myWeeklyScore.rank} · {myWeeklyScore.score} امتیاز
+              </div>
+            )}
           </div>
 
           {/* Clan chat button */}
@@ -168,28 +224,42 @@ export default function ClanPage() {
             اعضا ({clanDetails?.members?.length ?? 0})
           </div>
           <div className="mt-2 flex flex-col gap-2">
-            {(clanDetails?.members || []).map((m) => (
-              <div key={m.userId} className="flex items-center justify-between rounded-xl bg-white/[0.03] px-3.5 py-2.5">
-                <div>
-                  <span className="text-light-100">{m.displayName || m.username}</span>
-                  <span className="mr-2 text-xs text-light-300">{CLAN_ROLES[m.role] || m.role}</span>
-                </div>
-                {isLeader && m.userId !== user?.id && (
-                  <button
-                    onClick={() => kickMember(m.userId)}
-                    disabled={pendingTargetId === m.userId}
-                    className="text-sm text-accentred-400"
-                  >
-                    {pendingTargetId === m.userId ? <Spinner size={14} /> : 'اخراج'}
-                  </button>
-                )}
+            {clanDetails === null ? (
+              <div className="flex justify-center py-8">
+                <Spinner size={28} />
               </div>
-            ))}
+            ) : (
+              (clanDetails?.members || []).map((m) => (
+                <ClanMemberRow
+                  key={m.userId}
+                  member={m}
+                  isMe={m.userId === user?.id}
+                  canManage={canManageMembers && m.userId !== user?.id}
+                  isLeader={isLeader}
+                  isPending={pendingTargetId === m.userId}
+                  onKick={() => kickMember(m.userId)}
+                  onPromote={() => setMemberRole(m.userId, 'DEPUTY')}
+                  onDemote={() => setMemberRole(m.userId, 'MEMBER')}
+                  onTransfer={() => transferLeadership(m.userId)}
+                />
+              ))
+            )}
           </div>
 
-          <Button variant="danger" className="mt-6 w-full py-3" onClick={leaveClan} disabled={isLoading}>
-            {isLeader ? 'انحلال کلن' : 'خروج از کلن'}
-          </Button>
+          {errorMessage && <ErrorBanner message={errorMessage} className="mt-4" />}
+          {successMessage && (
+            <div className="mt-4 rounded-xl bg-accentgreen-500/15 px-3.5 py-2.5 text-sm text-accentgreen-400">
+              {successMessage}
+            </div>
+          )}
+
+          <button
+            onClick={() => setShowLeaveConfirm(true)}
+            disabled={isLoading}
+            className="mt-6 w-full py-3 text-center text-sm font-semibold text-accentred-400"
+          >
+            خروج از کلن
+          </button>
         </div>
       ) : (
         <div>
@@ -228,22 +298,50 @@ export default function ClanPage() {
                   </div>
                   <button
                     onClick={() => joinClan(clan.id)}
-                    disabled={pendingTargetId === clan.id}
-                    className="rounded-lg bg-blue-600 px-3 py-1.5 text-sm text-white"
+                    disabled={pendingTargetId === clan.id || (clan.memberCount ?? 0) >= (clan.capacity ?? Infinity)}
+                    className="rounded-lg bg-blue-600 px-3 py-1.5 text-sm text-white disabled:opacity-50"
                   >
-                    {pendingTargetId === clan.id ? <Spinner size={14} /> : 'پیوستن'}
+                    {pendingTargetId === clan.id ? (
+                      <Spinner size={14} />
+                    ) : (clan.memberCount ?? 0) >= (clan.capacity ?? Infinity) ? (
+                      'پره'
+                    ) : (
+                      'پیوستن'
+                    )}
                   </button>
                 </div>
               ))
             )}
           </div>
-        </div>
-      )}
 
-      {errorMessage && <ErrorBanner message={errorMessage} className="mt-4" />}
-      {successMessage && (
-        <div className="mt-4 rounded-xl bg-accentgreen-500/15 px-3.5 py-2.5 text-sm text-accentgreen-400">
-          {successMessage}
+          {errorMessage && <ErrorBanner message={errorMessage} className="mt-4" />}
+          {successMessage && (
+            <div className="mt-4 rounded-xl bg-accentgreen-500/15 px-3.5 py-2.5 text-sm text-accentgreen-400">
+              {successMessage}
+            </div>
+          )}
+
+          {/* لیدربرد هفتگی کلن‌ها - معادل بخش پایینی NoClanContent سمت اندروید */}
+          {weeklyLeaderboard && weeklyLeaderboard.entries?.length > 0 && (
+            <div className="mt-6">
+              <div className="text-lg font-semibold text-light-100">لیدربرد هفتگی کلن‌ها</div>
+              <div className="mt-2 flex flex-col gap-2">
+                {weeklyLeaderboard.entries.map((entry) => (
+                  <div
+                    key={entry.clanId}
+                    className="flex items-center gap-3 rounded-xl bg-white/[0.04] px-3.5 py-2.5"
+                  >
+                    <span className="w-9 text-center text-lg font-bold text-accentyellow-400">#{entry.rank}</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-semibold text-light-100">{entry.name}</div>
+                      <div className="text-xs text-light-300">[{entry.tag}]</div>
+                    </div>
+                    <div className="text-sm text-light-100">{entry.score} امتیاز</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -253,7 +351,118 @@ export default function ClanPage() {
         onCreate={createClan}
         isLoading={isLoading}
       />
+
+      <Modal open={showLeaveConfirm} onClose={() => setShowLeaveConfirm(false)}>
+        <div className="text-light-100">
+          {isLeader
+            ? 'چون رهبر کلن هستی، اگه عضو دیگه‌ای مونده باشه اول باید رهبری رو منتقل کنی'
+            : 'مطمئنی می‌خوای از کلن خارج بشی؟'}
+        </div>
+        <div className="mt-5 flex gap-2">
+          <button
+            onClick={() => setShowLeaveConfirm(false)}
+            className="flex-1 rounded-xl bg-white/5 py-2.5 text-light-200"
+          >
+            انصراف
+          </button>
+          <button onClick={leaveClan} className="flex-1 rounded-xl bg-accentred-500/15 py-2.5 text-accentred-400">
+            خروج
+          </button>
+        </div>
+      </Modal>
     </div>
+  );
+}
+
+/** ردیف یک عضو کلن، با منوی مدیریت (ارتقا/تنزل/انتقال رهبری/اخراج) برای رهبر - معادل ClanMemberRow سمت اندروید. */
+function ClanMemberRow({ member, isMe, canManage, isLeader, isPending, onKick, onPromote, onDemote, onTransfer }) {
+  const [showMenu, setShowMenu] = useState(false);
+
+  return (
+    <div className="relative flex items-center justify-between rounded-xl bg-white/[0.03] px-3.5 py-2.5">
+      <div className="flex items-center gap-2.5">
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-blue-500 to-dark-800 text-sm font-bold text-white">
+          {(member.displayName || member.username || '؟').charAt(0).toUpperCase()}
+        </div>
+        <div>
+          <span className="text-light-100">
+            {member.displayName || member.username}
+            {isMe && <span className="mr-1.5 text-xs text-light-300">(خودت)</span>}
+          </span>
+          <div className="text-xs text-light-300">
+            {member.role === 'LEADER' && '👑 '}
+            {CLAN_ROLES[member.role] || member.role}
+          </div>
+        </div>
+      </div>
+
+      {isPending ? (
+        <Spinner size={16} />
+      ) : canManage ? (
+        <div className="relative">
+          <button
+            onClick={() => setShowMenu((v) => !v)}
+            className="rounded-full p-1.5 text-light-300 hover:bg-white/5"
+          >
+            ⋮
+          </button>
+          {showMenu && (
+            <>
+              {/* بک‌دراپ نامرئی برای بستن منو با کلیک بیرون */}
+              <div className="fixed inset-0 z-10" onClick={() => setShowMenu(false)} />
+              <div className="absolute left-0 top-full z-20 mt-1 w-44 overflow-hidden rounded-xl bg-dark-800 py-1 text-right shadow-2xl">
+                {member.role === 'MEMBER' && (
+                  <MenuItem
+                    label="ارتقا به معاون"
+                    onClick={() => {
+                      setShowMenu(false);
+                      onPromote();
+                    }}
+                  />
+                )}
+                {member.role === 'DEPUTY' && (
+                  <MenuItem
+                    label="تنزل به عضو عادی"
+                    onClick={() => {
+                      setShowMenu(false);
+                      onDemote();
+                    }}
+                  />
+                )}
+                {isLeader && (
+                  <MenuItem
+                    label="انتقال رهبری"
+                    onClick={() => {
+                      setShowMenu(false);
+                      onTransfer();
+                    }}
+                  />
+                )}
+                <MenuItem
+                  label="اخراج از کلن"
+                  danger
+                  onClick={() => {
+                    setShowMenu(false);
+                    onKick();
+                  }}
+                />
+              </div>
+            </>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function MenuItem({ label, onClick, danger = false }) {
+  return (
+    <button
+      onClick={onClick}
+      className={`block w-full px-4 py-2.5 text-sm hover:bg-white/5 ${danger ? 'text-accentred-400' : 'text-light-100'}`}
+    >
+      {label}
+    </button>
   );
 }
 
@@ -274,9 +483,9 @@ function CreateClanModal({ open, onClose, onCreate, isLoading }) {
         />
         <input
           value={tag}
-          onChange={(e) => setTag(e.target.value.toUpperCase())}
-          placeholder="تگ کلن (مثلاً HKM)"
-          maxLength={5}
+          onChange={(e) => setTag(e.target.value.toUpperCase().slice(0, 6))}
+          placeholder="مخفف کلن (۲ تا ۶ حرف)"
+          maxLength={6}
           className="rounded-xl border border-white/15 bg-transparent px-3.5 py-2.5 text-light-100 outline-none focus:border-blue-500"
         />
         <textarea
@@ -293,7 +502,7 @@ function CreateClanModal({ open, onClose, onCreate, isLoading }) {
         </button>
         <button
           onClick={() => onCreate(name, tag, description)}
-          disabled={isLoading || !name.trim() || !tag.trim()}
+          disabled={isLoading || name.trim().length < 3 || tag.trim().length < 2}
           className="flex-1 rounded-xl bg-blue-600 py-2.5 text-white disabled:opacity-50"
         >
           {isLoading ? <Spinner size={16} className="mx-auto" /> : 'ساخت'}

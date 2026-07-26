@@ -193,7 +193,7 @@ export default function WalletPage() {
       <Modal open={Boolean(claimResult)} onClose={() => setClaimResult(null)}>
         <div className="text-3xl">🎉</div>
         <div className="mt-2 text-lg font-bold text-light-100">جایزه‌ت رو گرفتی!</div>
-        <div className="mt-1 font-bold text-accentyellow-400">+{claimResult?.coinAwarded} سکه</div>
+        <div className="mt-1 font-bold text-accentyellow-400">+{claimResult?.rewardCoin} سکه</div>
         <Button variant="primary" className="mt-5 w-full py-2.5" onClick={() => setClaimResult(null)}>
           باشه
         </Button>
