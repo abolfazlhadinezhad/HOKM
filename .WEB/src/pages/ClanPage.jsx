@@ -40,9 +40,10 @@ export default function ClanPage() {
     clanApi
       .getMyClan()
       .then(({ data }) => {
-        setMyClan(data);
-        if (data) {
-          return clanApi.getDetails(data.id).then(({ data: details }) => setClanDetails(details));
+        const clan = data?.clan ?? null;
+        setMyClan(clan);
+        if (clan) {
+          return clanApi.getDetails(clan.id).then(({ data: details }) => setClanDetails(details));
         }
         setClanDetails(null);
       })

@@ -5,6 +5,7 @@ import { socketManager } from '../socket/socketManager';
 import { friendApi } from '../api/friend';
 import { Button, Spinner, EmptyState } from '../components/ui';
 import { Modal } from '../components/Modal';
+import { VoiceChatBar } from '../voice/VoiceChatBar';
 
 export default function RoomPage() {
   const { roomId } = useParams();
@@ -133,6 +134,12 @@ export default function RoomPage() {
         </button>
         <span className="mr-2 font-semibold text-light-100">اتاق بازی</span>
       </div>
+
+      {/* ویس‌چت فقط در اتاق‌انتظار روم‌های PRIVATE فعاله (قبل از شروع بازی
+          توسط حاکم) - CASUAL/RANKED/AI/matchmaking این پنجره‌ی لابی رو ندارن،
+          دقیقاً مثل نسخه‌ی اندروید. خودِ VoiceChatBar هم اگه پنجره بسته باشه
+          چیزی نشون نمی‌ده. */}
+      {mode === 'PRIVATE' && <VoiceChatBar className="mb-3" />}
 
       {/* Invite ticket */}
       <div className="rounded-2xl border border-dashed border-blue-500/40 bg-blue-500/10 p-4 text-center">

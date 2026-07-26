@@ -8,6 +8,7 @@ import { FeltTableBackground, OpponentPod, HokmBadge } from '../components/game/
 import { TrickArea, EmptyTrickHint } from '../components/game/TrickArea';
 import { PlayerHandArc } from '../components/game/PlayerHandArc';
 import { Button } from '../components/ui';
+import { VoiceChatBar } from '../voice/VoiceChatBar';
 
 const PHASE_LABELS = {
   HAKEM_SELECTION: 'تعیین حاکم',
@@ -231,6 +232,18 @@ export default function GamePage() {
             onLeave={leaveGame}
           />
         )}
+
+        {/* ویس‌چت. عمداً به‌عنوان یک لایه‌ی مستقل، *بعد* از هر دو overlay بالا
+            (round-over/match-over) رسم می‌شه تا همیشه روی هر دو قابل‌دسترسی
+            بمونه - چون پنجره‌ی واقعی ویس (که سرور کنترلش می‌کنه) با طول عمر
+            این overlay ها یکی نیست: RoundOverOverlay فقط ۱٫۴ ثانیه‌ی محلی
+            نمایش داده می‌شه در حالی که پنجره‌ی ویس واقعی ۱۰ ثانیه بازه، و
+            ممکنه کاربر وسط دور بعدی هنوز بخواد صحبت کنه. خودِ VoiceChatBar
+            وقتی سرور پنجره رو نبسته باشه نمایش داده می‌شه، و در غیر این
+            صورت کاملاً غایبه - پس نیازی به شرط دستی روی phase نیست. */}
+        <div className="absolute left-1/2 top-2 -translate-x-1/2">
+          <VoiceChatBar />
+        </div>
       </FeltTableBackground>
     </div>
   );

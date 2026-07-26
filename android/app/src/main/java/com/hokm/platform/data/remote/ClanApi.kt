@@ -57,6 +57,18 @@ data class ClanDetailsDto(
     val members: List<ClanMemberDto>,
 )
 
+/**
+ * خروجی POST /clans/members/:targetUserId/role - سرور مستقیم نتیجه‌ی خام
+ * prisma.clanMember.update() رو برمی‌گردونه (بدون include)، یعنی فقط
+ * userId/clanId/role/joinedAt؛ نه username/displayName مثل ClanMemberDto.
+ */
+data class RawClanMemberDto(
+    val userId: String,
+    val clanId: String,
+    val role: String,
+    val joinedAt: String,
+)
+
 data class LeaveClanResponse(val disbanded: Boolean)
 
 data class SetMemberRoleBody(val role: String)
@@ -108,7 +120,7 @@ interface ClanApi {
 
     /** POST /api/clans/members/:targetUserId/role - فقط رهبر، role: DEPUTY|MEMBER */
     @POST("clans/members/{targetUserId}/role")
-    suspend fun setMemberRole(@Path("targetUserId") targetUserId: String, @Body body: SetMemberRoleBody): ClanMemberDto
+    suspend fun setMemberRole(@Path("targetUserId") targetUserId: String, @Body body: SetMemberRoleBody): RawClanMemberDto
 
     /** POST /api/clans/members/:targetUserId/transfer-leadership - فقط رهبر فعلی */
     @POST("clans/members/{targetUserId}/transfer-leadership")

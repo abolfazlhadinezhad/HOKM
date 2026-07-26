@@ -84,8 +84,25 @@ data class InventoryResponseDto(val items: List<InventoryItemDto>)
 
 data class PurchaseItemRequest(val shopItemId: String, val currencyType: String? = null)
 
+/**
+ * شکل خروجی POST /shop/purchase برای فیلد item - سرور اینجا ردیف خام
+ * prisma.shopItem.findUnique() رو برمی‌گردونه (بدون owned)، برخلاف
+ * ShopItemDto (خروجی GET /shop/items) که owned رو صراحتاً محاسبه و اضافه می‌کنه.
+ */
+data class PurchasedShopItemDto(
+    val id: String,
+    val name: String,
+    val description: String?,
+    val category: String,
+    val priceCoin: Int?,
+    val priceGem: Int?,
+    val imageUrl: String?,
+    val isLimitedTime: Boolean,
+    val availableUntil: String?,
+)
+
 data class PurchaseItemResponseDto(
-    val item: ShopItemDto,
+    val item: PurchasedShopItemDto,
     val inventoryId: String,
     val coinBalance: Int,
     val gemBalance: Int,

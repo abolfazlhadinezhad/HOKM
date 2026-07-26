@@ -161,6 +161,18 @@ export default function FriendsPage() {
       setPendingId(null);
     }
   }
+  async function blockFriend(userId) {
+    setPendingId(userId);
+    try {
+      await friendApi.blockUser(userId);
+      setSuccessMessage('کاربر بلاک شد');
+      loadFriends();
+    } catch (e) {
+      setErrorMessage(e.response?.data?.error || 'خطا در بلاک کردن کاربر');
+    } finally {
+      setPendingId(null);
+    }
+  }
 
   return (
     <div className="min-h-full bg-gradient-to-b from-dark-900 to-dark-800 px-5 pb-8">
@@ -232,13 +244,31 @@ export default function FriendsPage() {
             friends.map((f) => (
               <div key={f.userId} className="flex items-center justify-between rounded-2xl bg-white/[0.03] px-4 py-3">
                 <span className="text-light-100">{f.displayName || f.username}</span>
-                <button
-                  onClick={() => removeFriend(f.userId)}
-                  disabled={pendingId === f.userId}
-                  className="text-sm text-accentred-400"
-                >
-                  {pendingId === f.userId ? <Spinner size={14} /> : 'حذف'}
-                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={() => navigate(`/chat/direct/${f.userId}?name=${encodeURIComponent(f.displayName || f.username)}`)}
+                    disabled={pendingId === f.userId}
+                    title="چت"
+                    className="text-blue-500 disabled:opacity-50"
+                  >
+                    💬
+                  </button>
+                  <button
+                    onClick={() => removeFriend(f.userId)}
+                    disabled={pendingId === f.userId}
+                    className="text-sm text-accentred-400"
+                  >
+                    {pendingId === f.userId ? <Spinner size={14} /> : 'حذف'}
+                  </button>
+                  <button
+                    onClick={() => blockFriend(f.userId)}
+                    disabled={pendingId === f.userId}
+                    title="بلاک"
+                    className="text-sm text-accentred-400"
+                  >
+                    🚫
+                  </button>
+                </div>
               </div>
             ))
           )
