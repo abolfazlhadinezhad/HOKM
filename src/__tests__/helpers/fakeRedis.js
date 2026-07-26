@@ -138,6 +138,18 @@ class FakeRedis {
     return hash && hash.has(field) ? 1 : 0;
   }
 
+  // فقط اگه field از قبل وجود نداشته باشه ست می‌شه (مثل HSETNX واقعی ردیس) -
+  // این تنها راهیه که check («تو صفی؟») و set («پس تو صف قرارش بده») تو یک
+  // round-trip اتمیک انجام می‌شه؛ برخلاف hexists+hset که بینشون یک بازه‌ی
+  // زمانی برای race وجود داره.
+  async hsetnx(key, field, value) {
+    const hash = this.hashes.get(key) || new Map();
+    if (hash.has(field)) return 0;
+    hash.set(field, value);
+    this.hashes.set(key, hash);
+    return 1;
+  }
+
   // ---- Multi (pipeline) — اجرای متوالی و ساده (بدون واقعاً atomic بودن،
   // که برای منظور تست‌های ما کافیه چون تست‌ها تک‌رشته‌ای اجرا می‌شن) ----
   multi() {

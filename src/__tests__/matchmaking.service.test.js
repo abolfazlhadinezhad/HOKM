@@ -94,6 +94,54 @@ describe('matchmaking.service — صف CASUAL (FIFO)', () => {
     const status = await matchmakingService.getQueueStatus({ userId: 'u1', queueType: 'CASUAL' });
     expect(status).toBeNull();
   });
+
+  // رگرسیون: باگی که باعث می‌شد یک بازیکن با دو صندلی وارد همون room بشه.
+  // ریشه‌ش race بین «چک صف» و «نوشتن تو صف» تو joinCasualQueue بود؛ دو
+  // فراخوانی هم‌زمان (دوبار کلیک روی دکمه‌ی جست‌وجو، یا یک event تکراری از
+  // کلاینت) هر دو چک رو رد می‌کردن و userId دوبار push می‌شد.
+  test('دو تا join_queue هم‌زمان برای یک userId: فقط یک‌بار وارد صف می‌شه (نه دوبار)', async () => {
+    const [first, second] = await Promise.all([
+      matchmakingService.joinCasualQueue({ userId: 'u1', displayName: 'یک' }),
+      matchmakingService.joinCasualQueue({ userId: 'u1', displayName: 'یک' }),
+    ]);
+
+    // دقیقاً یکی از این دو تا باید موفق بشه (alreadyQueued: false) و اون
+    // یکی باید ببینه از قبل تو صفه.
+    const results = [first.alreadyQueued, second.alreadyQueued].sort();
+    expect(results).toEqual([false, true]);
+
+    const status = await matchmakingService.getQueueStatus({ userId: 'u1', queueType: 'CASUAL' });
+    expect(status.totalQueued).toBe(1); // نه ۲
+
+    await matchmakingService.joinCasualQueue({ userId: 'u2' });
+    await matchmakingService.joinCasualQueue({ userId: 'u3' });
+    await matchmakingService.joinCasualQueue({ userId: 'u4' });
+
+    const match = await matchmakingService.tryFormCasualMatch();
+    // هر ۴ صندلی باید ۴ نفر متفاوت باشن - u1 نباید دو صندلی گرفته باشه.
+    expect(new Set(match.userIds).size).toBe(4);
+  });
+
+  // رگرسیون محافظتی: حتی اگه (مثلاً از قبل فیکس شدن باگ بالا، یا هر دلیل
+  // دیگه) یک userId به‌طور خام دوبار تو لیست Redis باشه، tryFormCasualMatch
+  // نباید یک room با دو صندلی برای همون نفر بسازه.
+  test('اگه یک userId به‌هر دلیلی دوبار تو لیست خام صف باشه، match هیچ‌وقت با تکراری ساخته نمی‌شه', async () => {
+    const fakeRedis = require('../config/redis');
+    // شبیه‌سازی یک state خراب: u1 با دستکاری مستقیم دوبار push شده (نه از
+    // طریق joinCasualQueue، که الان دیگه جلوشو می‌گیره).
+    await fakeRedis.rpush(matchmakingService.CASUAL_QUEUE_KEY, 'u1');
+    await fakeRedis.hset(matchmakingService.CASUAL_QUEUE_META_KEY, 'u1', JSON.stringify({ displayName: 'یک', joinedAt: Date.now() }));
+    await fakeRedis.rpush(matchmakingService.CASUAL_QUEUE_KEY, 'u1'); // تکراریِ خام
+    await matchmakingService.joinCasualQueue({ userId: 'u2' });
+    await matchmakingService.joinCasualQueue({ userId: 'u3' });
+    await matchmakingService.joinCasualQueue({ userId: 'u4' });
+    await matchmakingService.joinCasualQueue({ userId: 'u5' });
+
+    const match = await matchmakingService.tryFormCasualMatch();
+    expect(match).not.toBeNull();
+    expect(new Set(match.userIds).size).toBe(match.userIds.length); // بدون تکراری
+    expect(match.userIds).not.toContain(undefined);
+  });
 });
 
 describe('matchmaking.service — صف RANKED (بر اساس ELO)', () => {

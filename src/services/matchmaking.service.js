@@ -48,14 +48,23 @@ class MatchmakingError extends Error {
  * بازیکن رو به انتهای صف CASUAL اضافه می‌کنه. اگه از قبل تو صف باشه، بی‌اثره (idempotent).
  */
 async function joinCasualQueue({ userId, displayName }) {
-  const alreadyQueued = await redis.hexists(CASUAL_QUEUE_META_KEY, userId);
-  if (alreadyQueued) return { alreadyQueued: true };
+  // نکته‌ی مهم (باگ قبلی): چک‌کردن «تو صفی؟» (hexists) و اضافه‌کردن به صف
+  // (rpush/hset) دو round-trip جدا به Redis بودن. اگه دو تا join_queue برای
+  // همون userId خیلی نزدیک به هم برسن (مثلاً دوبار کلیک سریع دکمه، یک event
+  // تکراری از کلاینت، یا رقابت بین reconnect و یک join جدید)، هر دو ممکن بود
+  // hexists رو قبل از این‌که اولی hset بزنه صدا بزنن و هر دو false ببینن - در
+  // نتیجه همون userId دوبار وارد لیست FIFO می‌شد. بعداً وقتی matchmaking این
+  // ۴ نفر رو pop می‌کرد، همون بازیکن با خودش تو یک room جفت می‌شد (دو صندلی
+  // برای یک نفر - دقیقاً همون چیزی که تو اسکرین‌شات دیده می‌شه).
+  //
+  // HSETNX این مشکل رو حل می‌کنه چون خودِ Redis این عملیات رو اتمیک اجرا
+  // می‌کنه: فقط اگه field از قبل نبوده ستش می‌کنه و 1 برمی‌گردونه؛ اگه بوده،
+  // بدون تغییر 0 برمی‌گردونه. یعنی «چک» و «رزرو کردن» یک عملیات واحدن، نه دوتا.
+  const metaValue = JSON.stringify({ displayName: displayName || null, joinedAt: Date.now() });
+  const claimed = await redis.hsetnx(CASUAL_QUEUE_META_KEY, userId, metaValue);
+  if (!claimed) return { alreadyQueued: true };
 
-  const multi = redis.multi();
-  multi.rpush(CASUAL_QUEUE_KEY, userId);
-  multi.hset(CASUAL_QUEUE_META_KEY, userId, JSON.stringify({ displayName: displayName || null, joinedAt: Date.now() }));
-  await multi.exec();
-
+  await redis.rpush(CASUAL_QUEUE_KEY, userId);
   return { alreadyQueued: false };
 }
 
@@ -82,10 +91,19 @@ async function tryFormCasualMatch() {
 
   // اتمی: چهار نفر اول رو از صف pop می‌کنیم. بین llen بالا و اینجا تئوریاً
   // race ممکنه (دو instance هم‌زمان)، پس دوباره طول واقعی pop‌شده رو چک می‌کنیم.
+  //
+  // محافظتی اضافه: اگه به هر دلیلی (مثلاً داده‌ی باقی‌مونده از قبل فیکس شدن
+  // race مربوط به joinCasualQueue) همون userId بیش از یک بار تو لیست باشه،
+  // اینجا نادیده‌ش می‌گیریم و pop رو ادامه می‌دیم تا ۴ نفر یکتا پیدا بشه -
+  // وگرنه یک room با دو صندلی برای یک نفر ساخته می‌شد (همون باگی که یک
+  // بازیکن رو دوبار روی میز نشون می‌داد).
   const userIds = [];
-  for (let i = 0; i < PLAYERS_PER_MATCH; i += 1) {
+  const seenUserIds = new Set();
+  while (userIds.length < PLAYERS_PER_MATCH) {
     const userId = await redis.lpop(CASUAL_QUEUE_KEY);
     if (!userId) break;
+    if (seenUserIds.has(userId)) continue; // تکراری - دور بریز و برو سراغ نفر بعدی
+    seenUserIds.add(userId);
     userIds.push(userId);
   }
 
@@ -118,21 +136,19 @@ async function tryFormCasualMatch() {
  * می‌خونه و به‌عنوان score تو Sorted Set ذخیره می‌کنه.
  */
 async function joinRankedQueue({ userId, displayName }) {
-  const alreadyQueued = await redis.hexists(RANKED_QUEUE_META_KEY, userId);
-  if (alreadyQueued) return { alreadyQueued: true };
-
   const rankSummary = await rankService.getUserRankSummary({ userId });
   const eloScore = rankSummary.eloScore;
 
-  const multi = redis.multi();
-  multi.zadd(RANKED_QUEUE_KEY, eloScore, userId);
-  multi.hset(
-    RANKED_QUEUE_META_KEY,
-    userId,
-    JSON.stringify({ displayName: displayName || null, joinedAt: Date.now(), eloScore }),
-  );
-  await multi.exec();
+  // همون فیکس joinCasualQueue: چک («تو صفی؟») و رزرو باید یک عملیات اتمیک
+  // باشن، نه hexists جدا از hset. صف RANKED خودش یک Sorted Set هست که ذاتاً
+  // عضو تکراری نداره، ولی بدون این فیکس بازم ممکن بود دو تا join همزمان هر
+  // دو از getUserRankSummary/hset رد بشن (کار اضافه، نه دیتای خراب) - این‌جوری
+  // درست‌تر و هم‌الگو با CASUAL می‌مونه.
+  const metaValue = JSON.stringify({ displayName: displayName || null, joinedAt: Date.now(), eloScore });
+  const claimed = await redis.hsetnx(RANKED_QUEUE_META_KEY, userId, metaValue);
+  if (!claimed) return { alreadyQueued: true };
 
+  await redis.zadd(RANKED_QUEUE_KEY, eloScore, userId);
   return { alreadyQueued: false, eloScore };
 }
 
