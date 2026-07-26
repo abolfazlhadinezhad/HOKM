@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { rankApi } from '../api/rank';
+import { useAuthStore } from '../store/authStore';
 import { tierInfo } from '../utils/domain';
 import { Spinner, ErrorBanner, EmptyState } from '../components/ui';
 
 export default function RankPage() {
+  const { user } = useAuthStore();
   const [mySummary, setMySummary] = useState(null);
   const [isLoadingSummary, setIsLoadingSummary] = useState(false);
   const [tab, setTab] = useState('GLOBAL');
@@ -103,7 +105,9 @@ export default function RankPage() {
             title={tab === 'FRIENDS' ? 'هنوز هیچ دوستی رتبه ثبت‌شده نداره' : 'لیدربرد خالیه'}
           />
         ) : (
-          (leaderboard?.entries || []).map((entry) => <LeaderboardRow key={entry.userId} entry={entry} />)
+          (leaderboard?.entries || []).map((entry) => (
+            <LeaderboardRow key={entry.userId} entry={entry} currentUserId={user?.id} />
+          ))
         )}
         {errorMessage && <ErrorBanner message={errorMessage} />}
       </div>
@@ -150,17 +154,20 @@ function LbTab({ label, icon, selected, onClick }) {
   );
 }
 
-function LeaderboardRow({ entry }) {
+function LeaderboardRow({ entry, currentUserId }) {
+  // entry.isSelf از سرور فقط برای لیدربرد دوستان می‌آد (نه لیدربرد جهانی) -
+  // پس اینجا با مقایسه‌ی مستقیم userId هم پوشش می‌دیم تا در هر دو تب کار کنه.
+  const isSelf = entry.isSelf || entry.userId === currentUserId;
   return (
     <div
       className={`flex items-center rounded-2xl px-3.5 py-3 ${
-        entry.isSelf ? 'bg-blue-500/[0.14]' : 'bg-white/[0.03]'
+        isSelf ? 'bg-blue-500/[0.14]' : 'bg-white/[0.03]'
       }`}
     >
       <span className="w-8 text-center text-base text-light-300">{entry.rank}</span>
       <TierBadge tier={entry.tier} size={36} />
       <div className="mr-3 min-w-0 flex-1">
-        <div className={`truncate text-light-100 ${entry.isSelf ? 'font-bold' : ''}`}>{entry.displayName}</div>
+        <div className={`truncate text-light-100 ${isSelf ? 'font-bold' : ''}`}>{entry.displayName}</div>
         <div className="text-xs text-light-300">
           {entry.gamesWon}/{entry.gamesPlayed} برد
         </div>

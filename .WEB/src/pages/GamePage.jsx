@@ -3,12 +3,13 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useGameStore } from '../store/gameStore';
 import { socketManager, playableCardIds } from '../socket/socketManager';
 import { useSocketEvent } from '../hooks/useSocketEvent';
-import { SUITS, tierInfo } from '../utils/domain';
+import { SUITS, tierInfo, tierOrdinal } from '../utils/domain';
 import { FeltTableBackground, OpponentPod, HokmBadge } from '../components/game/GameTableComponents';
 import { TrickArea, EmptyTrickHint } from '../components/game/TrickArea';
 import { PlayerHandArc } from '../components/game/PlayerHandArc';
 import { Button } from '../components/ui';
 import { VoiceChatBar } from '../voice/VoiceChatBar';
+import { GameChatFab } from '../components/GameChatFab';
 
 const PHASE_LABELS = {
   HAKEM_SELECTION: 'تعیین حاکم',
@@ -134,6 +135,10 @@ export default function GamePage() {
 
           {/* Table area */}
           <div className="relative flex-1">
+            {/* دکمه‌ی شناور چت داخل بازی - گوشه‌ی بالا-راست میز که با هیچ‌کدوم
+                از صندلی‌ها/نوار ویس‌چت (وسط-بالا) تداخل نداره. */}
+            <GameChatFab className="absolute right-2 top-2 text-base" size={44} />
+
             <div className="absolute left-1/2 top-2 -translate-x-1/2">
               <OpponentPod
                 seatLabel={String((topSeat?.seat ?? 0) + 1)}
@@ -347,9 +352,9 @@ function MatchOverOverlay({ result, yourTeam, yourSeat, onLeave }) {
               </span>
             </div>
             <div className="mt-1.5 text-sm" style={{ color: tierInfo(yourRankChange.tierAfter).color }}>
-              {yourRankChange.didPromote
+              {tierOrdinal(yourRankChange.tierAfter) > tierOrdinal(yourRankChange.tierBefore)
                 ? `🎉 ارتقا به لیگ ${tierInfo(yourRankChange.tierAfter).faLabel}`
-                : yourRankChange.didDemote
+                : tierOrdinal(yourRankChange.tierAfter) < tierOrdinal(yourRankChange.tierBefore)
                   ? `افت به لیگ ${tierInfo(yourRankChange.tierAfter).faLabel}`
                   : `لیگ ${tierInfo(yourRankChange.tierAfter).faLabel}`}
             </div>

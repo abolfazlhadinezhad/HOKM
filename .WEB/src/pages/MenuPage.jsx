@@ -28,6 +28,7 @@ export default function MenuPage() {
     refreshMe();
     loadWallet();
     socketManager.connect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useSocketEvent('room:invite_received', (invite) => setPendingInvite(invite), []);

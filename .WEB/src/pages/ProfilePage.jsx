@@ -16,6 +16,7 @@ export default function ProfilePage() {
       .getMyWallet()
       .then(({ data }) => setWallet(data))
       .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function handleLogout() {

@@ -24,6 +24,17 @@ export function tierInfo(tier) {
   return RANK_TIERS[tier] || RANK_TIERS.BRONZE;
 }
 
+// ترتیب صعودی لیگ‌ها - معادل ordinal در enum class RankTier سمت اندروید.
+// سرور didPromote/didDemote رو نمی‌فرسته (فقط tierBefore/tierAfter خام) -
+// این ترتیب باید دقیقاً با ترتیب enum اندروید یکی باشه تا مقایسه‌ی ارتقا/افت
+// درست دربیاد.
+export const TIER_ORDER = ['BRONZE', 'SILVER', 'GOLD', 'DIAMOND', 'MASTER'];
+
+export function tierOrdinal(tier) {
+  const index = TIER_ORDER.indexOf(tier);
+  return index === -1 ? 0 : index;
+}
+
 // معادل ClanRole در Clan.kt
 export const CLAN_ROLES = {
   LEADER: 'رهبر',

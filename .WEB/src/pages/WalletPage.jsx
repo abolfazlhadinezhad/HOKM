@@ -14,14 +14,17 @@ export default function WalletPage() {
   const [claimResult, setClaimResult] = useState(null);
   const [transactions, setTransactions] = useState([]);
   const [isLoadingTx, setIsLoadingTx] = useState(false);
-  const [cursor, setCursor] = useState(null);
+  const [offset, setOffset] = useState(0);
   const [hasMore, setHasMore] = useState(true);
   const [errorMessage, setErrorMessage] = useState(null);
+
+  const TX_PAGE_SIZE = 50;
 
   useEffect(() => {
     loadWallet();
     loadDailyStatus();
     loadTransactions(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   function loadWallet() {
@@ -42,13 +45,15 @@ export default function WalletPage() {
 
   function loadTransactions(reset) {
     setIsLoadingTx(true);
+    const requestOffset = reset ? 0 : offset;
     walletApi
-      .getTransactions(reset ? {} : { cursor })
+      .getTransactions({ limit: TX_PAGE_SIZE, offset: requestOffset })
       .then(({ data }) => {
-        const list = data.transactions || data.items || data || [];
+        const list = data.transactions || [];
         setTransactions((prev) => (reset ? list : [...prev, ...list]));
-        setCursor(data.nextCursor ?? null);
-        setHasMore(Boolean(data.nextCursor));
+        const newOffset = requestOffset + list.length;
+        setOffset(newOffset);
+        setHasMore(newOffset < (data.total ?? 0));
       })
       .catch((e) => setErrorMessage(e.response?.data?.error || 'خطا در دریافت تراکنش‌ها'))
       .finally(() => setIsLoadingTx(false));

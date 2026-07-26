@@ -6,6 +6,7 @@ import { friendApi } from '../api/friend';
 import { Button, Spinner, EmptyState } from '../components/ui';
 import { Modal } from '../components/Modal';
 import { VoiceChatBar } from '../voice/VoiceChatBar';
+import { GameChatFab } from '../components/GameChatFab';
 
 export default function RoomPage() {
   const { roomId } = useParams();
@@ -126,7 +127,7 @@ export default function RoomPage() {
   }
 
   return (
-    <div className="flex min-h-full flex-col bg-gradient-to-b from-dark-900 to-dark-800 px-5 pb-6">
+    <div className="relative flex min-h-full flex-col bg-gradient-to-b from-dark-900 to-dark-800 px-5 pb-6">
       {/* Top bar */}
       <div className="flex items-center py-3">
         <button onClick={handleLeave} className="rounded-full p-2 text-light-200 hover:bg-white/5">
@@ -140,6 +141,11 @@ export default function RoomPage() {
           دقیقاً مثل نسخه‌ی اندروید. خودِ VoiceChatBar هم اگه پنجره بسته باشه
           چیزی نشون نمی‌ده. */}
       {mode === 'PRIVATE' && <VoiceChatBar className="mb-3" />}
+
+      {/* برخلاف ویس‌چت، دکمه‌ی چت اتاق مستقل از mode همیشه نمایش داده می‌شه -
+          دقیقاً مثل اندروید (نگاه کن به RoomScreen.kt: GameChatFab بدون هیچ
+          شرطی روی mode رندر می‌شه). */}
+      <GameChatFab className="fixed bottom-24 left-4 z-40" />
 
       {/* Invite ticket */}
       <div className="rounded-2xl border border-dashed border-blue-500/40 bg-blue-500/10 p-4 text-center">

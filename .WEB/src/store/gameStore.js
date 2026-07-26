@@ -7,7 +7,7 @@ export const useGameStore = create((set) => ({
   lastMatchOver: null,
 
   setGameState: (gameState) =>
-    set((s) => {
+    set(() => {
       if (!gameState) return { gameState: null };
       // خوش‌بینانه: کارتی که با game:card_played رسیده رو تا رسیدن game:state واقعی نگه دار
       return { gameState };
