@@ -1,6 +1,7 @@
 node_modules/
 .env
 *.log
+.VSCodeCounter
 
 # Android
 android/.gradle/

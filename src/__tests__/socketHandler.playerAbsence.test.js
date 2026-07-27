@@ -39,6 +39,7 @@ jest.mock('../services/gameState.repository', () => ({
   getRoom: jest.fn(),
   saveRoom: jest.fn(),
   deleteRoom: jest.fn(),
+  withRoomLock: jest.fn((roomId, fn) => fn()),
 }));
 
 jest.mock('../sockets/botRunner', () => ({

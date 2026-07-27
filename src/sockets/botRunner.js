@@ -6,10 +6,16 @@
 //
 // نکته‌ی همزمانی (concurrency): چون Node.js تک‌رشته‌ایه و هر await باعث برگشت به
 // event loop می‌شه، از یک قفل ساده‌ی درون‌حافظه‌ای (processingRooms) استفاده می‌کنیم
-// تا برای یک roomId مشخص، دو زنجیره‌ی اجرای ربات هم‌زمان راه نیفته (مثلاً وقتی هم
-// یک بازیکن کارت می‌زنه و هم تایمر disconnect تقریباً هم‌زمان seat رو با ربات پر می‌کنه).
+// تا برای یک roomId مشخص، دو زنجیره‌ی اجرای ربات هم‌زمان راه نیفته. این فقط یک
+// بهینه‌سازی (جلوگیری از کار تکراری) هست، نه تنها خط دفاعی: محافظت واقعی از
+// withRoomLock (قفل واقعی روی Redis، مشترک با room.service.js و socketHandler.js)
+// میاد - هر تصمیم واقعی ربات (کدوم حکم، کدوم کارت) و ذخیره‌ش، دقیقاً قبل از
+// نوشتن، پشت همون قفل روی تازه‌ترین state انجام می‌شه. بدون این، اگه ربات درست
+// وسط «فکرکردن» (تاخیر مصنوعی) بود و هم‌زمان یک بازیکن دیگه قطع/جایگزین ربات
+// می‌شد یا خودِ بازیکن انسانیِ نوبت کارتش رو می‌زد، saveRoom ربات (که روی یک
+// snapshot قدیمی کار می‌کرد) می‌تونست بی‌سروصدا اون تغییر رو از بین ببره.
 
-const { getRoom, saveRoom } = require('../services/gameState.repository');
+const { getRoom, saveRoom, withRoomLock } = require('../services/gameState.repository');
 const { HokmMatchEngine, PHASES } = require('../game/hokm');
 const { decideHokmSuit, decideCardPlay } = require('../game/hokm/bot');
 const roomManager = require('./roomManager');
@@ -88,48 +94,84 @@ async function runBotTurnLoop(io, roomId, broadcastFns) {
   while (iterations < MAX_ITERATIONS) {
     iterations += 1;
 
-    const room = await getRoom(roomId);
-    if (!room || !room.game) return;
+    // خواندن سبک و بدون قفل - فقط برای این‌که بفهمیم اصلاً نوبت رباته یا نه،
+    // و اگه هست چقدر «فکر کردن» صبر کنیم. این snapshot ممکنه موقع تصمیم واقعی
+    // (پایین‌تر) دیگه تازه نباشه - برای همین دوباره inside قفل چک می‌شه.
+    const peek = await getRoom(roomId);
+    if (!peek || !peek.game) return;
+    const peekEngine = HokmMatchEngine.fromJSON(peek.game);
 
-    const engine = HokmMatchEngine.fromJSON(room.game);
-
-    if (engine.roundEngine.phase === PHASES.HOKM_SELECTION) {
-      const hakemSeat = engine.roundEngine.hakemSeat;
-      if (!isBotSeat(room, hakemSeat)) return; // نوبت بازیکن واقعیه
+    if (peekEngine.roundEngine.phase === PHASES.HOKM_SELECTION) {
+      if (!isBotSeat(peek, peekEngine.roundEngine.hakemSeat)) return; // نوبت بازیکن واقعیه
 
       await wait(randomDelay());
 
-      const difficulty = getBotDifficulty(room, hakemSeat);
-      const suit = decideHokmSuit(engine.roundEngine, hakemSeat, difficulty, room.game.lastRevealSequence || []);
-      engine.chooseHokm(hakemSeat, suit);
+      // تصمیم واقعی + ذخیره، پشت قفل room و روی تازه‌ترین state (نه peek بالا).
+      const outcome = await withRoomLock(roomId, async () => {
+        const room = await getRoom(roomId);
+        if (!room || !room.game) return { stop: true };
+        const engine = HokmMatchEngine.fromJSON(room.game);
 
-      room.game = engine.toJSON();
-      await saveRoom(room);
+        // دوباره چک: تو فاصله‌ی «فکرکردن» بالا ممکنه فاز عوض شده باشه یا همون
+        // seat دیگه رباتی نباشه (مثلاً بازیکن دقیقاً همون لحظه وصل شد).
+        if (engine.roundEngine.phase !== PHASES.HOKM_SELECTION || !isBotSeat(room, engine.roundEngine.hakemSeat)) {
+          return { skip: true };
+        }
 
-      broadcastFns.emitToRoom(roomId, 'game:hokm_chosen', { hokmSuit: suit });
+        const hakemSeat = engine.roundEngine.hakemSeat;
+        const difficulty = getBotDifficulty(room, hakemSeat);
+        const suit = decideHokmSuit(engine.roundEngine, hakemSeat, difficulty, room.game.lastRevealSequence || []);
+        engine.chooseHokm(hakemSeat, suit);
+
+        room.game = engine.toJSON();
+        await saveRoom(room);
+        return { suit };
+      });
+
+      if (outcome.stop) return;
+      if (outcome.skip) continue;
+
+      broadcastFns.emitToRoom(roomId, 'game:hokm_chosen', { hokmSuit: outcome.suit });
       broadcastFns.broadcastGameState(io, roomId);
 
       continue; // برو ببین بعد از این، نوبت کی هست (شاید بازم ربات باشه)
     }
 
-    if (engine.roundEngine.phase === PHASES.PLAYING) {
-      if (!isBotSeat(room, engine.roundEngine.turnSeat)) return; // نوبت بازیکن واقعیه
+    if (peekEngine.roundEngine.phase === PHASES.PLAYING) {
+      if (!isBotSeat(peek, peekEngine.roundEngine.turnSeat)) return; // نوبت بازیکن واقعیه
 
       await wait(randomDelay());
 
-      const seat = engine.roundEngine.turnSeat;
-      const difficulty = getBotDifficulty(room, seat);
-      const card = decideCardPlay(engine.roundEngine, seat, difficulty);
-      const result = engine.playCard(seat, card);
+      const playOutcome = await withRoomLock(roomId, async () => {
+        const room = await getRoom(roomId);
+        if (!room || !room.game) return { stop: true };
+        const engine = HokmMatchEngine.fromJSON(room.game);
 
-      room.game = engine.toJSON();
-      await saveRoom(room);
+        if (engine.roundEngine.phase !== PHASES.PLAYING || !isBotSeat(room, engine.roundEngine.turnSeat)) {
+          return { skip: true };
+        }
+
+        const seat = engine.roundEngine.turnSeat;
+        const difficulty = getBotDifficulty(room, seat);
+        const card = decideCardPlay(engine.roundEngine, seat, difficulty);
+        const result = engine.playCard(seat, card);
+
+        room.game = engine.toJSON();
+        await saveRoom(room);
+        return { seat, card, result, engine, room };
+      });
+
+      if (playOutcome.stop) return;
+      if (playOutcome.skip) continue;
+
+      const { seat, card, result, engine, room } = playOutcome;
 
       broadcastFns.emitToRoom(roomId, 'game:card_played', { seat, card });
 
       // همون فاصله‌ی زمانی‌ای که socketHandler.js برای اکشن انسانی می‌ذاره؛ وگرنه
       // وقتی ربات آخرین کارت یک دست رو می‌زنه، همه‌ی رویدادها بی‌فاصله می‌رسن و
-      // کلاینت اصلاً فرصت نمایش کارت چهارم رو پیدا نمی‌کنه.
+      // کلاینت اصلاً فرصت نمایش کارت چهارم رو پیدا نمی‌کنه. این تاخیرها عمداً
+      // بیرون قفلن - روی نتیجه‌ی از قبل محاسبه‌شده کار می‌کنن، نیازی به state تازه ندارن.
       if (result.trickComplete) {
         await wait(CARD_PLAYED_TO_TRICK_RESULT_DELAY_MS);
 
@@ -159,8 +201,18 @@ async function runBotTurnLoop(io, roomId, broadcastFns) {
           winningTeam: result.matchWinningTeam,
           setsWon: result.setsWon,
         });
-        room.status = 'FINISHED';
-        await saveRoom(room);
+
+        // room رو تازه می‌خونیم و فقط status/game رو روش اعمال می‌کنیم - نه
+        // این‌که آبجکت `room` قدیمی (از قبل از تاخیرهای بالا) رو کورکورانه
+        // دوباره ذخیره کنیم (که می‌تونست تغییرات هم‌زمان دیگه‌ای مثل جایگزینی
+        // ربات یک seat غایب رو از بین ببره).
+        await withRoomLock(roomId, async () => {
+          const freshRoom = await getRoom(roomId);
+          if (!freshRoom) return;
+          freshRoom.status = 'FINISHED';
+          freshRoom.game = room.game;
+          await saveRoom(freshRoom);
+        });
         return; // بازی کاملاً تموم شد
       }
 
@@ -168,23 +220,29 @@ async function runBotTurnLoop(io, roomId, broadcastFns) {
         // دور تموم شده ولی بازی ادامه داره - بعد از مکث کوتاه، دور بعدی رو خودکار شروع کن.
         await wait(NEXT_ROUND_DELAY_MS);
 
-        const freshRoom = await getRoom(roomId);
-        if (!freshRoom || !freshRoom.game) return;
-        const freshEngine = HokmMatchEngine.fromJSON(freshRoom.game);
+        const roundOutcome = await withRoomLock(roomId, async () => {
+          const freshRoom = await getRoom(roomId);
+          if (!freshRoom || !freshRoom.game) return { stop: true };
+          const freshEngine = HokmMatchEngine.fromJSON(freshRoom.game);
 
-        if (freshEngine.roundEngine.phase !== PHASES.ROUND_OVER) {
-          continue; // یکی دیگه (مثلاً race با socketHandler) از قبل دور جدید رو شروع کرده
-        }
+          if (freshEngine.roundEngine.phase !== PHASES.ROUND_OVER) {
+            return { alreadyStarted: true }; // یکی دیگه (مثلاً race با socketHandler) از قبل دور جدید رو شروع کرده
+          }
 
-        const { hakemSeat, revealSequence } = freshEngine.startNextRound();
-        freshRoom.game = freshEngine.toJSON();
-        freshRoom.game.lastRevealSequence = revealSequence;
-        await saveRoom(freshRoom);
+          const { hakemSeat, revealSequence } = freshEngine.startNextRound();
+          freshRoom.game = freshEngine.toJSON();
+          freshRoom.game.lastRevealSequence = revealSequence;
+          await saveRoom(freshRoom);
+          return { started: true, hakemSeat, revealSequence, roundNumber: freshEngine.roundNumber };
+        });
+
+        if (roundOutcome.stop) return;
+        if (roundOutcome.alreadyStarted) continue;
 
         broadcastFns.emitToRoom(roomId, 'game:started', {
-          hakemSeat,
-          revealSequence,
-          roundNumber: freshEngine.roundNumber,
+          hakemSeat: roundOutcome.hakemSeat,
+          revealSequence: roundOutcome.revealSequence,
+          roundNumber: roundOutcome.roundNumber,
         });
         broadcastFns.broadcastGameState(io, roomId);
 

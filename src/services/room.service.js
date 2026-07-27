@@ -8,7 +8,7 @@
 // محدودیت RANKED روی matchmaking (فاز ۹) هر دو اینجا زندگی می‌کنن.
 
 const { v4: uuidv4 } = require('uuid');
-const { saveRoom, getRoom, getRoomIdByInviteCode, deleteRoom } = require('./gameState.repository');
+const { saveRoom, getRoom, getRoomIdByInviteCode, deleteRoom, withRoomLock } = require('./gameState.repository');
 const { HokmMatchEngine, PLAYERS_COUNT, TEAM_OF_SEAT } = require('../game/hokm');
 
 const ROOM_MODES = ['CASUAL', 'AI', 'PRIVATE', 'RANKED'];
@@ -161,29 +161,41 @@ async function createRoomInternal({ mode, seatAssignments }) {
  * هنوز WAITING باشه و seat خالی داشته باشه مجازه.
  */
 async function joinRoom({ roomId, userId, displayName }) {
-  const room = await getRoom(roomId);
-  if (!room) {
-    throw new Error('room پیدا نشد');
-  }
-  if (room.status !== 'WAITING') {
-    throw new Error('این room دیگه قابل‌پیوستن نیست');
-  }
+  // نکته‌ی مهم (باگ قبلی): قبل از این قفل، این تابع بدون هیچ محافظتی
+  // read-modify-write می‌کرد: getRoom می‌خوند، اولین seat خالی رو تو حافظه‌ی
+  // JS پیدا و پر می‌کرد، بعد saveRoom می‌کرد. اگه دو نفر (مثلاً دو تا از
+  // دوستایی که یک کد دعوت PRIVATE رو گرفته بودن) تقریباً هم‌زمان بپیوندن، هر
+  // دو ممکن بود همون snapshot (با همون یک seat خالی) رو بخونن، هر دو خودشون
+  // رو تو همون seat بذارن، و saveRoom نفری که آخر می‌رسه بی‌سروصدا نفر اول رو
+  // از room پاک کنه - نفر اول فکر می‌کرد نشسته، ولی توی room واقعی (Redis)
+  // اصلاً نبود. withRoomLock با قفل‌کردن کل room در طول این عملیات، این race
+  // رو می‌بنده - پیوستن دوم صبر می‌کنه تا اولی کامل تموم بشه و یک seat خالیِ
+  // به‌روز ببینه.
+  return withRoomLock(roomId, async () => {
+    const room = await getRoom(roomId);
+    if (!room) {
+      throw new Error('room پیدا نشد');
+    }
+    if (room.status !== 'WAITING') {
+      throw new Error('این room دیگه قابل‌پیوستن نیست');
+    }
 
-  const alreadySeated = room.seats.find((s) => s.userId === userId);
-  if (alreadySeated) return room; // idempotent - از قبل تو همین روم بوده
+    const alreadySeated = room.seats.find((s) => s.userId === userId);
+    if (alreadySeated) return room; // idempotent - از قبل تو همین روم بوده
 
-  const emptySeat = room.seats.find((s) => s.userId === null);
-  if (!emptySeat) {
-    throw new Error('room پره');
-  }
+    const emptySeat = room.seats.find((s) => s.userId === null);
+    if (!emptySeat) {
+      throw new Error('room پره');
+    }
 
-  emptySeat.userId = userId;
-  emptySeat.displayName = displayName || null;
-  emptySeat.isBot = false;
-  emptySeat.botDifficulty = null;
+    emptySeat.userId = userId;
+    emptySeat.displayName = displayName || null;
+    emptySeat.isBot = false;
+    emptySeat.botDifficulty = null;
 
-  await saveRoom(room);
-  return room;
+    await saveRoom(room);
+    return room;
+  });
 }
 
 /**
@@ -210,37 +222,39 @@ async function joinRoomByInviteCode({ inviteCode, userId, displayName }) {
  * چون اونجا باید یا جایگزین ربات بشه یا (RANKED) بازی فوری تموم بشه.
  */
 async function leaveRoom({ roomId, userId }) {
-  const room = await getRoom(roomId);
-  if (!room) return null;
+  return withRoomLock(roomId, async () => {
+    const room = await getRoom(roomId);
+    if (!room) return null;
 
-  const seat = room.seats.find((s) => s.userId === userId);
-  if (!seat) return room;
+    const seat = room.seats.find((s) => s.userId === userId);
+    if (!seat) return room;
 
-  const wasHost = seat.seat === 0;
+    const wasHost = seat.seat === 0;
 
-  Object.assign(seat, makeEmptySeat(seat.seat));
+    Object.assign(seat, makeEmptySeat(seat.seat));
 
-  const anyoneLeft = room.seats.some((s) => s.userId !== null);
-  if (!anyoneLeft) {
-    await deleteRoom(room.id, room.inviteCode);
-    return null;
-  }
-
-  // اگه میزبان (seat 0) خارج شد و هنوز آدم دیگه‌ای مونده، میزبانی به اولین
-  // seat پرشده‌ی بعدی منتقل می‌شه - وگرنه هیچ‌کس اجازه‌ی شروع بازی/اضافه‌کردن
-  // ربات رو نداره.
-  if (wasHost) {
-    const nextHost = room.seats.find((s) => s.userId !== null);
-    if (nextHost && nextHost.seat !== 0) {
-      const seat0 = room.seats[0];
-      const seatN = room.seats[nextHost.seat];
-      room.seats[0] = { ...seatN, seat: 0 };
-      room.seats[nextHost.seat] = { ...seat0, seat: nextHost.seat };
+    const anyoneLeft = room.seats.some((s) => s.userId !== null);
+    if (!anyoneLeft) {
+      await deleteRoom(room.id, room.inviteCode);
+      return null;
     }
-  }
 
-  await saveRoom(room);
-  return room;
+    // اگه میزبان (seat 0) خارج شد و هنوز آدم دیگه‌ای مونده، میزبانی به اولین
+    // seat پرشده‌ی بعدی منتقل می‌شه - وگرنه هیچ‌کس اجازه‌ی شروع بازی/اضافه‌کردن
+    // ربات رو نداره.
+    if (wasHost) {
+      const nextHost = room.seats.find((s) => s.userId !== null);
+      if (nextHost && nextHost.seat !== 0) {
+        const seat0 = room.seats[0];
+        const seatN = room.seats[nextHost.seat];
+        room.seats[0] = { ...seatN, seat: 0 };
+        room.seats[nextHost.seat] = { ...seat0, seat: nextHost.seat };
+      }
+    }
+
+    await saveRoom(room);
+    return room;
+  });
 }
 
 // ----------------------------------------------------------------------------
@@ -251,29 +265,31 @@ async function leaveRoom({ roomId, userId }) {
  * میزبان یک seat خالی رو قبل از شروع بازی با ربات پر می‌کنه (room:add_bot).
  */
 async function addBotToSeat({ roomId, seat, difficulty }) {
-  const room = await getRoom(roomId);
-  if (!room) {
-    throw new Error('room پیدا نشد');
-  }
-  if (room.status !== 'WAITING') {
-    throw new Error('فقط قبل از شروع بازی می‌شه ربات اضافه کرد');
-  }
+  return withRoomLock(roomId, async () => {
+    const room = await getRoom(roomId);
+    if (!room) {
+      throw new Error('room پیدا نشد');
+    }
+    if (room.status !== 'WAITING') {
+      throw new Error('فقط قبل از شروع بازی می‌شه ربات اضافه کرد');
+    }
 
-  const target = room.seats.find((s) => s.seat === seat);
-  if (!target) {
-    throw new Error('شماره‌ی seat نامعتبره');
-  }
-  if (target.userId !== null) {
-    throw new Error('این seat قبلاً پر شده');
-  }
+    const target = room.seats.find((s) => s.seat === seat);
+    if (!target) {
+      throw new Error('شماره‌ی seat نامعتبره');
+    }
+    if (target.userId !== null) {
+      throw new Error('این seat قبلاً پر شده');
+    }
 
-  target.userId = botUserId();
-  target.displayName = null;
-  target.isBot = true;
-  target.botDifficulty = normalizeBotDifficulty(difficulty);
+    target.userId = botUserId();
+    target.displayName = null;
+    target.isBot = true;
+    target.botDifficulty = normalizeBotDifficulty(difficulty);
 
-  await saveRoom(room);
-  return room;
+    await saveRoom(room);
+    return room;
+  });
 }
 
 /**
@@ -283,20 +299,22 @@ async function addBotToSeat({ roomId, seat, difficulty }) {
  * (null برمی‌گردونه) تا caller بدونه که broadcast اضافه‌ای لازم نیست.
  */
 async function replaceAbsentPlayerWithBot({ roomId, seat, difficulty = DEFAULT_BOT_DIFFICULTY }) {
-  const room = await getRoom(roomId);
-  if (!room) return null;
+  return withRoomLock(roomId, async () => {
+    const room = await getRoom(roomId);
+    if (!room) return null;
 
-  const target = room.seats.find((s) => s.seat === seat);
-  if (!target || target.isBot) return null;
+    const target = room.seats.find((s) => s.seat === seat);
+    if (!target || target.isBot) return null;
 
-  target.userId = botUserId();
-  target.isBot = true;
-  target.botDifficulty = normalizeBotDifficulty(difficulty);
-  // displayName بازیکن قبلی رو نگه می‌داریم تا کلاینت‌ها بتونن مثلاً «علی (ربات
-  // جایگزین)» نشون بدن؛ این تفاوتش با addBotToSeat هست که از اول خالی می‌ذاره.
+    target.userId = botUserId();
+    target.isBot = true;
+    target.botDifficulty = normalizeBotDifficulty(difficulty);
+    // displayName بازیکن قبلی رو نگه می‌داریم تا کلاینت‌ها بتونن مثلاً «علی (ربات
+    // جایگزین)» نشون بدن؛ این تفاوتش با addBotToSeat هست که از اول خالی می‌ذاره.
 
-  await saveRoom(room);
-  return room;
+    await saveRoom(room);
+    return room;
+  });
 }
 
 /**
@@ -329,17 +347,27 @@ function shouldReplaceWithBotOnAbsence(room) {
  *   room پیدا نشه یا از قبل FINISHED باشه (کاری برای انجام نیست).
  */
 async function abandonRankedRoom({ roomId, absentSeat }) {
-  const room = await getRoom(roomId);
-  if (!room) return null;
-  if (room.status === 'FINISHED') return null;
+  // نکته‌ی مهم (باگ قبلی): بدون این قفل، اگه دو بازیکن (از دو تیم مختلف) در
+  // یک بازی RANKED تقریباً هم‌زمان قطع بشن، هر دو فراخوانی می‌تونستن room رو
+  // قبل از این‌که هیچ‌کدوم status رو FINISHED کنه بخونن - و در نتیجه هر دو
+  // برنده‌ی متفاوتی اعلام می‌کردن و کل فلوی matchOver (تغییر ELO، پاداش سکه،
+  // اطلاع‌رسانی game:match_over) دوبار با نتیجه‌های متناقض اجرا می‌شد. با
+  // قفل، دومی بعد از اولی room رو با status از قبل FINISHED می‌بینه و null
+  // برمی‌گردونه (طبق همون چک زیر) - یعنی caller (handlePlayerAbsence) کاری
+  // برای اون یکی انجام نمی‌ده.
+  return withRoomLock(roomId, async () => {
+    const room = await getRoom(roomId);
+    if (!room) return null;
+    if (room.status === 'FINISHED') return null;
 
-  const absentTeam = TEAM_OF_SEAT[absentSeat];
-  const winningTeam = absentTeam === 0 ? 1 : 0;
+    const absentTeam = TEAM_OF_SEAT[absentSeat];
+    const winningTeam = absentTeam === 0 ? 1 : 0;
 
-  room.status = 'FINISHED';
-  await saveRoom(room);
+    room.status = 'FINISHED';
+    await saveRoom(room);
 
-  return { room, winningTeam };
+    return { room, winningTeam };
+  });
 }
 
 // ----------------------------------------------------------------------------
@@ -354,26 +382,37 @@ async function abandonRankedRoom({ roomId, absentSeat }) {
  * @returns {Promise<{room: object, hakemSeat: number, revealSequence: Array}>}
  */
 async function startGame({ roomId }) {
-  const room = await getRoom(roomId);
-  if (!room) {
-    throw new Error('room پیدا نشد');
-  }
+  // نکته‌ی مهم (باگ قبلی): این تابع هیچ چکی نداشت که room از قبل IN_PROGRESS
+  // نباشه - فقط پر بودن seat ها رو چک می‌کرد. اگه میزبان دکمه‌ی «شروع بازی» رو
+  // دوبار سریع می‌زد (یا کلاینتش بعد از یک قطعی شبکه‌ی کوتاه بدون دریافت ack
+  // دوباره تلاش می‌کرد)، هر دو فراخوانی از این چک رد می‌شدن، یک HokmMatchEngine
+  // کاملاً جدید می‌ساختن و کارت‌ها رو از اول پخش می‌کردن - یعنی یک بازی که
+  // واقعاً شروع شده بود بی‌سروصدا ریست می‌شد و پیشرفتش گم می‌شد.
+  return withRoomLock(roomId, async () => {
+    const room = await getRoom(roomId);
+    if (!room) {
+      throw new Error('room پیدا نشد');
+    }
+    if (room.status !== 'WAITING') {
+      throw new Error('این room از قبل شروع شده');
+    }
 
-  const allSeatsFilled = room.seats.every((s) => s.userId !== null);
-  if (!allSeatsFilled) {
-    throw new Error('برای شروع بازی باید همه‌ی seat ها پر باشه');
-  }
+    const allSeatsFilled = room.seats.every((s) => s.userId !== null);
+    if (!allSeatsFilled) {
+      throw new Error('برای شروع بازی باید همه‌ی seat ها پر باشه');
+    }
 
-  const engine = new HokmMatchEngine({ startSeat: 0 });
-  const { hakemSeat, revealSequence } = engine.dealForHakem();
+    const engine = new HokmMatchEngine({ startSeat: 0 });
+    const { hakemSeat, revealSequence } = engine.dealForHakem();
 
-  room.status = 'IN_PROGRESS';
-  room.game = engine.toJSON();
-  room.game.startedAt = new Date().toISOString();
-  room.game.lastRevealSequence = revealSequence;
+    room.status = 'IN_PROGRESS';
+    room.game = engine.toJSON();
+    room.game.startedAt = new Date().toISOString();
+    room.game.lastRevealSequence = revealSequence;
 
-  await saveRoom(room);
-  return { room, hakemSeat, revealSequence };
+    await saveRoom(room);
+    return { room, hakemSeat, revealSequence };
+  });
 }
 
 module.exports = {

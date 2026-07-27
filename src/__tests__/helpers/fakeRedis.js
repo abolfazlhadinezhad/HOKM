@@ -9,6 +9,7 @@ class FakeRedis {
     this.lists = new Map(); // key -> string[]
     this.sortedSets = new Map(); // key -> Map(member -> score)
     this.hashes = new Map(); // key -> Map(field -> value)
+    this.strings = new Map(); // key -> string (room JSON blobs, lock tokens)
   }
 
   // ---- Lists ----
@@ -105,6 +106,30 @@ class FakeRedis {
     return idx === -1 ? null : idx;
   }
 
+  // ---- Strings (کلید-مقدار ساده - برای room JSON blob ها و قفل‌ها) ----
+  async set(key, value, ...args) {
+    // شبیه‌سازی امضای variadic ioredis: ('EX', seconds) | ('PX', ms) | 'NX' | 'XX'
+    // TTL واقعاً اعمال نمی‌شه (تست‌ها منقضی‌شدن رو بررسی نمی‌کنن)، ولی NX/XX
+    // چون برای قفل room حیاتیه، واقعاً شبیه‌سازی می‌شه.
+    const hasNX = args.includes('NX');
+    const hasXX = args.includes('XX');
+    const exists = this.strings.has(key);
+    if (hasNX && exists) return null;
+    if (hasXX && !exists) return null;
+    this.strings.set(key, value);
+    return 'OK';
+  }
+
+  async get(key) {
+    return this.strings.has(key) ? this.strings.get(key) : null;
+  }
+
+  async del(key) {
+    const existed = this.strings.has(key);
+    this.strings.delete(key);
+    return existed ? 1 : 0;
+  }
+
   // ---- Hashes ----
   async hset(key, field, value) {
     const hash = this.hashes.get(key) || new Map();
@@ -183,6 +208,7 @@ class FakeRedis {
     this.lists.clear();
     this.sortedSets.clear();
     this.hashes.clear();
+    this.strings.clear();
   }
 }
 

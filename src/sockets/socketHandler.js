@@ -3,7 +3,7 @@
 // all room state lives in Redis via room.service.js.
 
 const roomService = require('../services/room.service');
-const { saveRoom, getRoom, deleteRoom } = require('../services/gameState.repository');
+const { saveRoom, getRoom, deleteRoom, withRoomLock } = require('../services/gameState.repository');
 const { HokmMatchEngine, PHASES, PLAYERS_COUNT } = require('../game/hokm');
 const roomManager = require('./roomManager');
 const { scheduleBotTurnsIfNeeded } = require('./botRunner');
@@ -263,6 +263,20 @@ function broadcastGameState(io, roomId) {
  */
 function emitError(socket, message, code) {
   socket.emit('error', { message, code });
+}
+
+/**
+ * خطای اعتبارسنجی یک اکشن بازی (مثلاً «نوبت تو نیست») که با یک code مشخص
+ * باید به کلاینت برسه. چون این چک‌ها الان داخل withRoomLock انجام می‌شن (تا
+ * روی تازه‌ترین state باشن، نه یک snapshot قدیمی)، دیگه نمی‌شه مستقیماً
+ * `return emitError(...)` کرد - throw می‌کنیم و catch بیرونیِ handler با
+ * err.code همون رفتار قبلی رو بازتولید می‌کنه.
+ */
+class GameActionError extends Error {
+  constructor(message, code) {
+    super(message);
+    this.code = code;
+  }
 }
 
 /**
@@ -1166,26 +1180,37 @@ function handleSocket(socket, io) {
         return emitError(socket, 'suit is required', 'INVALID_PARAMS');
       }
 
-      const room = await getRoom(roomId);
-      if (!room || !room.game) {
-        return emitError(socket, 'No active game in this room', 'NO_GAME');
-      }
+      // نکته‌ی مهم (باگ قبلی): این خواندن+اعتبارسنجی+نوشتن بدون هیچ قفلی
+      // مستقیم روی room.game انجام می‌شد - دقیقاً همون الگوی ناامنی که تو
+      // room.service.js فیکس شد، ولی اینجا (و در game:play_card و در
+      // botRunner.js) بازم تکرار شده بود. مثلاً اگه دقیقاً هم‌زمان ربات هم در
+      // حال تصمیم‌گیری برای همین room بود (botRunner)، هر دو می‌تونستن همون
+      // game state قدیمی رو بخونن و saveRoom آخری تغییرات اولی رو از بین ببره.
+      // withRoomLock این رو با اجرای کل عملیات روی تازه‌ترین state، پشت قفل
+      // همین room، می‌بنده.
+      const room = await withRoomLock(roomId, async () => {
+        const freshRoom = await getRoom(roomId);
+        if (!freshRoom || !freshRoom.game) {
+          throw new GameActionError('No active game in this room', 'NO_GAME');
+        }
 
-      const engine = HokmMatchEngine.fromJSON(room.game);
+        const engine = HokmMatchEngine.fromJSON(freshRoom.game);
 
-      if (engine.roundEngine.phase !== PHASES.HOKM_SELECTION) {
-        return emitError(socket, 'Not in hokm selection phase', 'WRONG_PHASE');
-      }
+        if (engine.roundEngine.phase !== PHASES.HOKM_SELECTION) {
+          throw new GameActionError('Not in hokm selection phase', 'WRONG_PHASE');
+        }
 
-      if (seat !== engine.roundEngine.hakemSeat) {
-        return emitError(socket, 'Only the hakem can choose hokm', 'NOT_HAKEM');
-      }
+        if (seat !== engine.roundEngine.hakemSeat) {
+          throw new GameActionError('Only the hakem can choose hokm', 'NOT_HAKEM');
+        }
 
-      engine.chooseHokm(seat, suit);
-      const previousStartedAt = room.game.startedAt;
-      room.game = engine.toJSON();
-      room.game.startedAt = previousStartedAt; // حفظ زمان شروع match برای محاسبه‌ی duration
-      await saveRoom(room);
+        engine.chooseHokm(seat, suit);
+        const previousStartedAt = freshRoom.game.startedAt;
+        freshRoom.game = engine.toJSON();
+        freshRoom.game.startedAt = previousStartedAt; // حفظ زمان شروع match برای محاسبه‌ی duration
+        await saveRoom(freshRoom);
+        return freshRoom;
+      });
 
       // Broadcast hokm chosen
       const sockets = roomManager.getRoomSockets(roomId);
@@ -1201,7 +1226,7 @@ function handleSocket(socket, io) {
       // نوبت بعد از انتخاب حکم ممکنه مال یک ربات باشه
       triggerBots(io, roomId);
     } catch (err) {
-      emitError(socket, err.message, 'CHOOSE_HOKM_FAILED');
+      emitError(socket, err.message, err.code || 'CHOOSE_HOKM_FAILED');
     }
   });
 
@@ -1219,36 +1244,42 @@ function handleSocket(socket, io) {
         return emitError(socket, 'cardId is required', 'INVALID_PARAMS');
       }
 
-      const room = await getRoom(roomId);
-      if (!room || !room.game) {
-        return emitError(socket, 'No active game in this room', 'NO_GAME');
-      }
+      // مرحله‌ی ۱ (پشت قفل room): اعتبارسنجی + زدن کارت + ذخیره - همه روی
+      // تازه‌ترین state. نکته‌ی مهم (باگ قبلی): این مرحله قبلاً بدون قفل بود؛
+      // اگه دقیقاً هم‌زمان botRunner هم داشت برای همین room تصمیم می‌گرفت (یا
+      // یک بازیکن دیگه هم‌زمان قطع می‌شد)، هر دو می‌تونستن روی همون game state
+      // قدیمی کار کنن و saveRoom آخری تغییرات اولی رو پاک کنه.
+      const { room, engine, result, card } = await withRoomLock(roomId, async () => {
+        const freshRoom = await getRoom(roomId);
+        if (!freshRoom || !freshRoom.game) {
+          throw new GameActionError('No active game in this room', 'NO_GAME');
+        }
 
-      const engine = HokmMatchEngine.fromJSON(room.game);
+        const freshEngine = HokmMatchEngine.fromJSON(freshRoom.game);
 
-      if (engine.roundEngine.phase !== PHASES.PLAYING) {
-        return emitError(socket, 'Game is not in playing phase', 'WRONG_PHASE');
-      }
+        if (freshEngine.roundEngine.phase !== PHASES.PLAYING) {
+          throw new GameActionError('Game is not in playing phase', 'WRONG_PHASE');
+        }
+        if (seat !== freshEngine.roundEngine.turnSeat) {
+          throw new GameActionError('It is not your turn', 'NOT_YOUR_TURN');
+        }
 
-      if (seat !== engine.roundEngine.turnSeat) {
-        return emitError(socket, 'It is not your turn', 'NOT_YOUR_TURN');
-      }
+        const hand = freshEngine.roundEngine.hands[seat];
+        const foundCard = hand.find((c) => c.id === cardId);
+        if (!foundCard) {
+          throw new GameActionError('Card not found in your hand', 'CARD_NOT_IN_HAND');
+        }
 
-      // Find the card in the player's hand
-      const hand = engine.roundEngine.hands[seat];
-      const card = hand.find((c) => c.id === cardId);
-      if (!card) {
-        return emitError(socket, 'Card not found in your hand', 'CARD_NOT_IN_HAND');
-      }
+        const playResult = freshEngine.playCard(seat, foundCard);
 
-      // Play the card
-      const result = engine.playCard(seat, card);
+        // Save updated state (startedAt حفظ می‌شه - برای محاسبه‌ی duration بازی رنک لازمه)
+        const previousStartedAt = freshRoom.game.startedAt;
+        freshRoom.game = freshEngine.toJSON();
+        freshRoom.game.startedAt = previousStartedAt;
+        await saveRoom(freshRoom);
 
-      // Save updated state (startedAt حفظ می‌شه - برای محاسبه‌ی duration بازی رنک لازمه)
-      const previousStartedAt = room.game.startedAt;
-      room.game = engine.toJSON();
-      room.game.startedAt = previousStartedAt;
-      await saveRoom(room);
+        return { room: freshRoom, engine: freshEngine, result: playResult, card: foundCard };
+      });
 
       const sockets = roomManager.getRoomSockets(roomId);
       const emitToRoom = (event, payload) => {
@@ -1263,6 +1294,8 @@ function handleSocket(socket, io) {
 
       // اگه دست (trick) کامل شده، قبل از اعلام نتیجه‌اش کمی صبر کن تا کلاینت‌ها
       // فرصت داشته باشن کارت چهارم (آخرین کارت این دست) رو واقعاً روی صفحه ببینن.
+      // این تاخیرها عمداً بیرون قفلن - فقط برای فاصله‌گذاری broadcast هستن و
+      // به state تازه‌ای نیاز ندارن (روی نتیجه‌ی از قبل محاسبه‌شده‌ی result/engine کار می‌کنن).
       if (result.trickComplete) {
         await wait(CARD_PLAYED_TO_TRICK_RESULT_DELAY_MS);
 
@@ -1292,23 +1325,35 @@ function handleSocket(socket, io) {
       broadcastGameState(io, roomId);
 
       if (result.matchOver) {
-        // کل بازی (match) تموم شد - دیگه دور جدیدی شروع نمی‌شه.
-        room.status = 'FINISHED';
-        await saveRoom(room);
+        // مرحله‌ی ۲ (پشت قفل room، دوباره): وضعیت room رو FINISHED می‌کنیم.
+        // نکته‌ی مهم (باگ قبلی): قبلاً همون آبجکت `room` قدیمی (از قبل از
+        // تاخیرهای بالا) مستقیم دوباره ذخیره می‌شد - اگه تو همین فاصله چیز
+        // دیگه‌ای (مثلاً جایگزینی ربات یک seat غایب) seats رو عوض کرده بود،
+        // اون تغییر با این saveRoom قدیمی از بین می‌رفت. اینجا room رو تازه
+        // می‌خونیم و فقط status/game رو روش اعمال می‌کنیم.
+        const finishedRoom = await withRoomLock(roomId, async () => {
+          const freshRoom = await getRoom(roomId);
+          if (!freshRoom) return null;
+          freshRoom.status = 'FINISHED';
+          freshRoom.game = room.game; // نتیجه‌ی نهایی بازی از همین اکشن - authoritative
+          await saveRoom(freshRoom);
+          return freshRoom;
+        });
+        const effectiveRoom = finishedRoom || room;
 
         // اگه بازی RANKED بوده، امتیاز ELO/لیگ بازیکنان انسانی رو به‌روزرسانی
         // کن و نتیجه رو در دیتابیس ثبت کن. این باید قبل از emit باشه تا اگه
         // کلاینت بلافاصله بعد از match_over درخواست رتبه‌ی جدید رو بزنه، آماده باشه.
         let rankResults = null;
-        if (room.mode === 'RANKED') {
+        if (effectiveRoom.mode === 'RANKED') {
           try {
-            const durationSeconds = room.game?.startedAt
-              ? Math.round((Date.now() - new Date(room.game.startedAt).getTime()) / 1000)
+            const durationSeconds = effectiveRoom.game?.startedAt
+              ? Math.round((Date.now() - new Date(effectiveRoom.game.startedAt).getTime()) / 1000)
               : undefined;
 
             const applied = await rankService.applyRankedMatchResult({
               roomId,
-              seats: room.seats,
+              seats: effectiveRoom.seats,
               winningTeam: result.matchWinningTeam,
               setsWon: result.setsWon,
               durationSeconds,
@@ -1327,8 +1372,8 @@ function handleSocket(socket, io) {
         try {
           coinRewards = await matchRewardService.awardMatchRewards({
             roomId,
-            mode: room.mode,
-            seats: room.seats,
+            mode: effectiveRoom.mode,
+            seats: effectiveRoom.seats,
             winningTeam: result.matchWinningTeam,
           });
         } catch (err) {
@@ -1342,9 +1387,9 @@ function handleSocket(socket, io) {
         let clanRewards = null;
         try {
           clanRewards = await clanWarService.awardWinToClans({
-            seats: room.seats,
+            seats: effectiveRoom.seats,
             winningTeam: result.matchWinningTeam,
-            mode: room.mode,
+            mode: effectiveRoom.mode,
           });
         } catch (err) {
           console.error(`[ClanWar] خطا در ثبت امتیاز هفتگی کلن برای room ${roomId}:`, err);
@@ -1375,24 +1420,39 @@ function handleSocket(socket, io) {
         // بعد از یک مکث کوتاه (وقت دیدن نتیجه‌ی دور)، دور بعدی رو خودکار شروع کن.
         await wait(NEXT_ROUND_DELAY_MS);
 
-        const freshRoom = await getRoom(roomId);
-        if (!freshRoom || !freshRoom.game) return;
-        const freshEngine = HokmMatchEngine.fromJSON(freshRoom.game);
+        // مرحله‌ی ۳ (پشت قفل room): دور بعدی رو روی تازه‌ترین state شروع می‌کنیم.
+        // چک «آیا از قبل شروع شده؟» حالا واقعاً race-free است (قبلاً بین این
+        // چک و saveRoom یک بازه‌ی بدون قفل بود).
+        const outcome = await withRoomLock(roomId, async () => {
+          const freshRoom = await getRoom(roomId);
+          if (!freshRoom || !freshRoom.game) return { stop: true };
+          const freshEngine = HokmMatchEngine.fromJSON(freshRoom.game);
 
-        // احتیاطی: اگه به هر دلیلی (مثلاً race) دور جدید از قبل شروع شده، دوباره شروع نکن.
-        if (freshEngine.roundEngine.phase !== PHASES.ROUND_OVER) {
+          if (freshEngine.roundEngine.phase !== PHASES.ROUND_OVER) {
+            return { alreadyStarted: true };
+          }
+
+          const previousStartedAt = freshRoom.game.startedAt;
+          const { hakemSeat, revealSequence } = freshEngine.startNextRound();
+          freshRoom.game = freshEngine.toJSON();
+          freshRoom.game.lastRevealSequence = revealSequence;
+          freshRoom.game.startedAt = previousStartedAt; // زمان شروع کل match حفظ می‌شه (نه شروع دور)
+          await saveRoom(freshRoom);
+
+          return { started: true, hakemSeat, revealSequence, roundNumber: freshEngine.roundNumber };
+        });
+
+        if (outcome.stop) return;
+        if (outcome.alreadyStarted) {
           triggerBots(io, roomId);
           return;
         }
 
-        const previousStartedAt = freshRoom.game.startedAt;
-        const { hakemSeat, revealSequence } = freshEngine.startNextRound();
-        freshRoom.game = freshEngine.toJSON();
-        freshRoom.game.lastRevealSequence = revealSequence;
-        freshRoom.game.startedAt = previousStartedAt; // زمان شروع کل match حفظ می‌شه (نه شروع دور)
-        await saveRoom(freshRoom);
-
-        emitToRoom('game:started', { hakemSeat, revealSequence, roundNumber: freshEngine.roundNumber });
+        emitToRoom('game:started', {
+          hakemSeat: outcome.hakemSeat,
+          revealSequence: outcome.revealSequence,
+          roundNumber: outcome.roundNumber,
+        });
         broadcastGameState(io, roomId);
 
         triggerBots(io, roomId);
@@ -1402,7 +1462,7 @@ function handleSocket(socket, io) {
       // نوبت بعدی (اگه دور تموم نشده باشه) ممکنه مال یک ربات باشه
       triggerBots(io, roomId);
     } catch (err) {
-      emitError(socket, err.message, 'PLAY_CARD_FAILED');
+      emitError(socket, err.message, err.code || 'PLAY_CARD_FAILED');
     }
   });
 

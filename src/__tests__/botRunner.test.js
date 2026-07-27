@@ -5,6 +5,7 @@
 jest.mock('../services/gameState.repository', () => ({
   getRoom: jest.fn(),
   saveRoom: jest.fn(),
+  withRoomLock: jest.fn((roomId, fn) => fn()),
 }));
 
 const { getRoom, saveRoom } = require('../services/gameState.repository');
