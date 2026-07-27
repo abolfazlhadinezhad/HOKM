@@ -7,6 +7,7 @@ const { saveRoom, getRoom, deleteRoom, withRoomLock } = require('../services/gam
 const { HokmMatchEngine, PHASES, PLAYERS_COUNT } = require('../game/hokm');
 const roomManager = require('./roomManager');
 const { scheduleBotTurnsIfNeeded } = require('./botRunner');
+const { finalizeMatchOver } = require('./matchFinalizer');
 const rankService = require('../services/rank.service');
 const matchmakingService = require('../services/matchmaking.service');
 const matchRewardService = require('../services/matchReward.service');
@@ -37,9 +38,8 @@ const NEXT_ROUND_DELAY_MS = 1000;
 // (VOICE_WINDOW_BETWEEN_ROUNDS_MS) دقیقاً ۱۰ ثانیه بعد از شروعش بسته می‌شه -
 // حتی اگه دور جدید زودتر شروع بشه، صداها تا پایان همون ۱۰ ثانیه قطع نمی‌شن.
 const VOICE_WINDOW_BETWEEN_ROUNDS_MS = 10 * 1000;
-// مدت بازبودن ویس‌چت بعد از پایان کل بازی (match) - طولانی‌تر از بین دورها،
-// چون بازیکن‌ها معمولاً می‌خوان درباره‌ی کل بازی حرف بزنن قبل از خروج از room.
-const VOICE_WINDOW_AFTER_MATCH_MS = 30 * 1000;
+// مدت بازبودن ویس‌چت بعد از پایان کل بازی (match) - در matchFinalizer.js
+// تعریف شده (همون‌جا که match_over نهایی‌سازی می‌شه)، نه اینجا.
 
 function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -1325,88 +1325,10 @@ function handleSocket(socket, io) {
       broadcastGameState(io, roomId);
 
       if (result.matchOver) {
-        // مرحله‌ی ۲ (پشت قفل room، دوباره): وضعیت room رو FINISHED می‌کنیم.
-        // نکته‌ی مهم (باگ قبلی): قبلاً همون آبجکت `room` قدیمی (از قبل از
-        // تاخیرهای بالا) مستقیم دوباره ذخیره می‌شد - اگه تو همین فاصله چیز
-        // دیگه‌ای (مثلاً جایگزینی ربات یک seat غایب) seats رو عوض کرده بود،
-        // اون تغییر با این saveRoom قدیمی از بین می‌رفت. اینجا room رو تازه
-        // می‌خونیم و فقط status/game رو روش اعمال می‌کنیم.
-        const finishedRoom = await withRoomLock(roomId, async () => {
-          const freshRoom = await getRoom(roomId);
-          if (!freshRoom) return null;
-          freshRoom.status = 'FINISHED';
-          freshRoom.game = room.game; // نتیجه‌ی نهایی بازی از همین اکشن - authoritative
-          await saveRoom(freshRoom);
-          return freshRoom;
-        });
-        const effectiveRoom = finishedRoom || room;
-
-        // اگه بازی RANKED بوده، امتیاز ELO/لیگ بازیکنان انسانی رو به‌روزرسانی
-        // کن و نتیجه رو در دیتابیس ثبت کن. این باید قبل از emit باشه تا اگه
-        // کلاینت بلافاصله بعد از match_over درخواست رتبه‌ی جدید رو بزنه، آماده باشه.
-        let rankResults = null;
-        if (effectiveRoom.mode === 'RANKED') {
-          try {
-            const durationSeconds = effectiveRoom.game?.startedAt
-              ? Math.round((Date.now() - new Date(effectiveRoom.game.startedAt).getTime()) / 1000)
-              : undefined;
-
-            const applied = await rankService.applyRankedMatchResult({
-              roomId,
-              seats: effectiveRoom.seats,
-              winningTeam: result.matchWinningTeam,
-              setsWon: result.setsWon,
-              durationSeconds,
-            });
-            rankResults = applied.playerResults;
-          } catch (err) {
-            // خطای ثبت رتبه نباید مانع اطلاع بازیکنان از پایان بازی بشه -
-            // فقط لاگ می‌کنیم و game:match_over رو بدون rankChanges می‌فرستیم.
-            console.error(`[Rank] خطا در ثبت نتیجه‌ی رنک برای room ${roomId}:`, err);
-          }
-        }
-
-        // پاداش سکه به همه‌ی بازیکنان انسانی (برنده بیشتر، بازنده کمتر) - برای
-        // هر mode (CASUAL/RANKED/PRIVATE/AI)، نه فقط RANKED.
-        let coinRewards = null;
-        try {
-          coinRewards = await matchRewardService.awardMatchRewards({
-            roomId,
-            mode: effectiveRoom.mode,
-            seats: effectiveRoom.seats,
-            winningTeam: result.matchWinningTeam,
-          });
-        } catch (err) {
-          console.error(`[MatchReward] خطا در واریز پاداش پایان بازی برای room ${roomId}:`, err);
-        }
-
-        // فاز ۱۱: اگه بازیکن(های) تیم برنده عضو یک کلن باشن، به امتیاز هفتگی
-        // کلن‌شون اضافه می‌شه (نسخه‌ی ساده‌ی Clan Wars). این فقط برای پایان
-        // طبیعی بازی حساب می‌شه، نه برای بازی‌های رهاشده (handlePlayerAbsence) -
-        // چون باخت خودکار تیم مقابل به‌خاطر ترک بازیکن یک "برد" واقعی نیست.
-        let clanRewards = null;
-        try {
-          clanRewards = await clanWarService.awardWinToClans({
-            seats: effectiveRoom.seats,
-            winningTeam: result.matchWinningTeam,
-            mode: effectiveRoom.mode,
-          });
-        } catch (err) {
-          console.error(`[ClanWar] خطا در ثبت امتیاز هفتگی کلن برای room ${roomId}:`, err);
-        }
-
-        emitToRoom('game:match_over', {
-          winningTeam: result.matchWinningTeam,
-          setsWon: result.setsWon,
-          rankChanges: rankResults, // null اگه بازی RANKED نبوده یا ثبت رتبه خطا داد
-          coinRewards, // پاداش سکه‌ی هر بازیکن انسانی - همیشه (برای هر mode) محاسبه می‌شه
-          clanRewards, // آرایه‌ی کلن‌هایی که امتیاز هفتگی گرفتن (خالی اگه کسی عضو کلن نبود)
-        });
-
-        // بعد از پایان کل بازی، ویس‌چت برای ۳۰ ثانیه باز می‌شه (بیشتر از بین
-        // دورها، چون بازیکن‌ها معمولاً می‌خوان درباره‌ی کل بازی حرف بزنن) -
-        // بعدش خودش خودکار بسته می‌شه (نگاه کن به openVoiceWindowAndNotify).
-        openVoiceWindowAndNotify(io, roomId, 'MATCH_OVER', VOICE_WINDOW_AFTER_MATCH_MS);
+        // نهایی‌سازی مشترک (رنک/پاداش سکه/امتیاز کلن/ویس پایان بازی) - همون
+        // تابعی که botRunner.js هم وقتی ربات کارت پایانی match رو می‌زنه صدا
+        // می‌زنه، تا رفتار دو مسیر کاملاً یکسان بمونه. نگاه کن matchFinalizer.js.
+        await finalizeMatchOver(io, roomId, room.game, result);
         return;
       }
 

@@ -8,9 +8,31 @@ jest.mock('../services/gameState.repository', () => ({
   withRoomLock: jest.fn((roomId, fn) => fn()),
 }));
 
+// نکته‌ی مهم (باگ قبلی که با matchFinalizer.js فیکس شد): botRunner.js از الان
+// وقتی ربات کارت پایانی match رو می‌زنه، همون finalizeMatchOver مشترک با
+// socketHandler.js رو صدا می‌زنه - که یعنی rank.service/matchReward.service/
+// clanWar.service حالا به‌صورت غیرمستقیم از این فایل هم import می‌شن. این سه
+// سرویس به Postgres واقعی (از طریق Prisma) وصل می‌شن، پس باید mock بشن تا این
+// فایل بدون دیتابیس واقعی اجرا بشه - دقیقاً همون الگویی که
+// socketHandler.playCard.test.js برای همین سه سرویس استفاده می‌کنه.
+jest.mock('../services/rank.service', () => ({
+  applyRankedMatchResult: jest.fn().mockResolvedValue({ seasonId: null, playerResults: [] }),
+}));
+
+jest.mock('../services/matchReward.service', () => ({
+  awardMatchRewards: jest.fn().mockResolvedValue([]),
+}));
+
+jest.mock('../services/clanWar.service', () => ({
+  awardWinToClans: jest.fn().mockResolvedValue([]),
+}));
+
 const { getRoom, saveRoom } = require('../services/gameState.repository');
 const { HokmRoundEngine, HokmMatchEngine, PHASES } = require('../game/hokm');
 const { scheduleBotTurnsIfNeeded, isBotSeat, getBotDifficulty } = require('../sockets/botRunner');
+const rankService = require('../services/rank.service');
+const matchRewardService = require('../services/matchReward.service');
+const clanWarService = require('../services/clanWar.service');
 
 // botRunner.js از فاز ۹ به بعد به‌جای HokmRoundEngine خام، از HokmMatchEngine
 // استفاده می‌کنه (که یک HokmRoundEngine رو داخل خودش نگه می‌داره تا چند دور
@@ -319,11 +341,21 @@ describe('botRunner', () => {
       // این تست مستقیماً سناریوی «نفر آخر کارتشو بزنه دیده نمی‌شه» رو برای حالتی
       // که آخرین بازیکن هم ربات باشه پوشش می‌ده، و مطمئن می‌شه MAX_ITERATIONS بالا
       // برده‌شده (۷۰۰) برای رسوندن یک match کامل (چند دور، تا ۷ ست) کافیه.
+      //
+      // نکته: از وقتی matchFinalizer.js اضافه شد، game:match_over دیگه از
+      // طریق broadcastFns.emitToRoom emit نمی‌شه - finalizeMatchOver خودش
+      // مستقیماً از io.sockets.sockets (از طریق roomManager.getRoomSockets)
+      // emit می‌کنه، دقیقاً مثل مسیر بازیکن انسانی در socketHandler.js. چون این
+      // room هیچ سوکت واقعی رجیستر‌شده‌ای نداره (فقط ربات)، getRoomSockets یک
+      // Set خالی برمی‌گردونه و emit واقعی هیچ‌جا نمی‌ره - برای همین این تست به‌جای
+      // چک‌کردن payload خودِ رویداد، صدا‌زده‌شدن سرویس‌های پاداش/رنک/کلن (که
+      // دقیقاً همون باگی بود که این ریفکتور فیکسش کرد) رو مستقیم چک می‌کنه.
       const engine = makeMatchEngine(sequenceRng([0.05, 0.15, 0.25, 0.35, 0.45]));
       engine.dealForHakem();
       const room = {
         id: 'room-full-bots',
         status: 'IN_PROGRESS',
+        mode: 'CASUAL',
         seats: makeBotSeats([0, 1, 2, 3]), // هر ۴ صندلی ربات
         game: engine.toJSON(),
       };
@@ -338,17 +370,26 @@ describe('botRunner', () => {
 
       await runAndAdvance(() => scheduleBotTurnsIfNeeded(fakeIo, room.id, broadcastFns));
 
-      // یک چرخه‌ی scheduleBotTurnsIfNeeded باید تنهایی (چون همه ربات‌ان و کسی
-      // منتظر انسان نمی‌مونه) کل بازی رو تا پایان match پیش ببره.
-      const matchOverCalls = broadcastFns.emitToRoom.mock.calls.filter(
-        ([, event]) => event === 'game:match_over',
-      );
-      expect(matchOverCalls.length).toBe(1);
-
-      const [, , matchOverPayload] = matchOverCalls[0];
-      expect(matchOverPayload.winningTeam).toEqual(expect.any(Number));
-      expect(matchOverPayload.setsWon[matchOverPayload.winningTeam]).toBeGreaterThanOrEqual(7);
+      // room باید FINISHED بشه و آخرین game snapshot روش ذخیره شده باشه.
       expect(stored.status).toBe('FINISHED');
+      expect(stored.game).toBeTruthy();
+
+      // باگ قبلی دقیقاً همین‌جا بود: قبل از matchFinalizer.js، هیچ‌کدوم از این
+      // سه سرویس وقتی ربات کارت پایانی match رو می‌زد صدا زده نمی‌شدن - یعنی
+      // بازیکن‌های انسانیِ یک room تماماً-رباتی (که خودشون هنوز seat 0 رو دارن
+      // در حالت واقعی AI mode) هیچ سکه/رنک/امتیاز کلنی نمی‌گرفتن.
+      expect(matchRewardService.awardMatchRewards).toHaveBeenCalledWith(
+        expect.objectContaining({
+          roomId: room.id,
+          mode: 'CASUAL',
+          winningTeam: expect.any(Number),
+        }),
+      );
+      expect(clanWarService.awardWinToClans).toHaveBeenCalledWith(
+        expect.objectContaining({ winningTeam: expect.any(Number), mode: 'CASUAL' }),
+      );
+      // این room مود CASUAL هست، نه RANKED - پس applyRankedMatchResult نباید صدا زده بشه.
+      expect(rankService.applyRankedMatchResult).not.toHaveBeenCalled();
 
       // در طول این یک match، حداقل چند round_over هم باید رخ داده باشه (چند دور پشت‌سرهم)
       const roundOverCalls = broadcastFns.emitToRoom.mock.calls.filter(

@@ -19,6 +19,7 @@ const { getRoom, saveRoom, withRoomLock } = require('../services/gameState.repos
 const { HokmMatchEngine, PHASES } = require('../game/hokm');
 const { decideHokmSuit, decideCardPlay } = require('../game/hokm/bot');
 const roomManager = require('./roomManager');
+const { finalizeMatchOver } = require('./matchFinalizer');
 
 // حداقل/حداکثر تاخیر مصنوعی (میلی‌ثانیه) قبل از اکشن ربات - برای این‌که رفتار ربات
 // آنی و رباتیک به نظر نرسه و کلاینت‌ها هم فرصت رندر انیمیشن‌های قبلی رو داشته باشن.
@@ -123,7 +124,13 @@ async function runBotTurnLoop(io, roomId, broadcastFns) {
         const suit = decideHokmSuit(engine.roundEngine, hakemSeat, difficulty, room.game.lastRevealSequence || []);
         engine.chooseHokm(hakemSeat, suit);
 
+        // نکته‌ی مهم (باگ قبلی): engine.toJSON() هیچ‌وقت startedAt رو برنمی‌گردونه
+        // (این فیلد جزو state خودِ موتور نیست - فقط تو room.game نگه‌داری می‌شه).
+        // بدون این حفظ صریح، هر بار که ربات تصمیم می‌گرفت، startedAt بی‌صدا از
+        // room.game پاک می‌شد و محاسبه‌ی duration بازی (برای رنک) اشتباه می‌شد.
+        const previousStartedAt = room.game.startedAt;
         room.game = engine.toJSON();
+        room.game.startedAt = previousStartedAt;
         await saveRoom(room);
         return { suit };
       });
@@ -156,7 +163,10 @@ async function runBotTurnLoop(io, roomId, broadcastFns) {
         const card = decideCardPlay(engine.roundEngine, seat, difficulty);
         const result = engine.playCard(seat, card);
 
+        // startedAt رو حفظ کن - نگاه کن به توضیح مشابه بالاتر (HOKM_SELECTION)
+        const previousStartedAt = room.game.startedAt;
         room.game = engine.toJSON();
+        room.game.startedAt = previousStartedAt;
         await saveRoom(room);
         return { seat, card, result, engine, room };
       });
@@ -197,22 +207,14 @@ async function runBotTurnLoop(io, roomId, broadcastFns) {
       broadcastFns.broadcastGameState(io, roomId);
 
       if (result.matchOver) {
-        broadcastFns.emitToRoom(roomId, 'game:match_over', {
-          winningTeam: result.matchWinningTeam,
-          setsWon: result.setsWon,
-        });
-
-        // room رو تازه می‌خونیم و فقط status/game رو روش اعمال می‌کنیم - نه
-        // این‌که آبجکت `room` قدیمی (از قبل از تاخیرهای بالا) رو کورکورانه
-        // دوباره ذخیره کنیم (که می‌تونست تغییرات هم‌زمان دیگه‌ای مثل جایگزینی
-        // ربات یک seat غایب رو از بین ببره).
-        await withRoomLock(roomId, async () => {
-          const freshRoom = await getRoom(roomId);
-          if (!freshRoom) return;
-          freshRoom.status = 'FINISHED';
-          freshRoom.game = room.game;
-          await saveRoom(freshRoom);
-        });
+        // نکته‌ی مهم (باگ قبلی): اینجا قبلاً فقط game:match_over ساده (بدون
+        // rankChanges/coinRewards/clanRewards) emit می‌شد و room بدون صدا زدن
+        // rankService/matchRewardService/clanWarService یا باز کردن پنجره‌ی
+        // ویس پایان بازی FINISHED می‌شد - یعنی هر وقت ربات (نه بازیکن انسانی)
+        // کارت پایانی match رو می‌زد (که در mode='AI' تقریباً همیشه همینه)،
+        // بازیکنان انسانی هیچ سکه/رنک/امتیاز کلنی نمی‌گرفتن. حالا دقیقاً همون
+        // finalizeMatchOver ای که socketHandler.js صدا می‌زنه استفاده می‌شه.
+        await finalizeMatchOver(io, roomId, room.game, result);
         return; // بازی کاملاً تموم شد
       }
 
@@ -230,8 +232,12 @@ async function runBotTurnLoop(io, roomId, broadcastFns) {
           }
 
           const { hakemSeat, revealSequence } = freshEngine.startNextRound();
+          // startedAt رو حفظ کن (زمان شروع کل match، نه شروع این دور) - نگاه
+          // کن به توضیح مشابه بالاتر (HOKM_SELECTION)
+          const previousStartedAt = freshRoom.game.startedAt;
           freshRoom.game = freshEngine.toJSON();
           freshRoom.game.lastRevealSequence = revealSequence;
+          freshRoom.game.startedAt = previousStartedAt;
           await saveRoom(freshRoom);
           return { started: true, hakemSeat, revealSequence, roundNumber: freshEngine.roundNumber };
         });
