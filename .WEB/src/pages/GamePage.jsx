@@ -119,14 +119,18 @@ export default function GamePage() {
             <div className="flex flex-col items-center">
               <div className="text-lg font-bold text-blue-400">{phaseLabel(gameState?.phase)}</div>
               <div className="text-xs text-light-300">
-                ست‌ها: {gameState?.setsWon?.[0] ?? 0} - {gameState?.setsWon?.[1] ?? 0} • دور {gameState?.roundNumber ?? 1}
+                ست‌ها: {gameState?.setsWon?.[gameState?.yourTeam ?? 0] ?? 0} - {gameState?.setsWon?.[(gameState?.yourTeam ?? 0) === 0 ? 1 : 0] ?? 0} • دور {gameState?.roundNumber ?? 1}
               </div>
-              {gameState?.scoreState && (
-                <div className="mt-1 flex gap-2">
-                  <TrickCountBadge label="تیم ما" count={gameState.scoreState.tricksWon?.[0] ?? 0} color="#22C55E" />
-                  <TrickCountBadge label="تیم حریف" count={gameState.scoreState.tricksWon?.[1] ?? 0} color="#EF4444" />
-                </div>
-              )}
+              {gameState?.scoreState && (() => {
+                const myTeam = gameState?.yourTeam ?? 0;
+                const oppTeam = myTeam === 0 ? 1 : 0;
+                return (
+                  <div className="mt-1 flex gap-2">
+                    <TrickCountBadge label="تیم ما" count={gameState.scoreState.tricksWon?.[myTeam] ?? 0} color="#22C55E" />
+                    <TrickCountBadge label="تیم حریف" count={gameState.scoreState.tricksWon?.[oppTeam] ?? 0} color="#EF4444" />
+                  </div>
+                );
+              })()}
             </div>
             <div className="w-10">
               <HokmBadge suit={gameState?.hokmSuit} />
@@ -294,6 +298,8 @@ function HokmSelectionRow({ onChoose }) {
 }
 
 function RoundOverOverlay({ result, yourTeam }) {
+  const myTeam = yourTeam ?? 0;
+  const oppTeam = myTeam === 0 ? 1 : 0;
   const youWon = result.winningTeam === yourTeam;
   return (
     <div className="absolute inset-0 flex items-center justify-center bg-black/60">
@@ -302,7 +308,7 @@ function RoundOverOverlay({ result, yourTeam }) {
           {youWon ? 'دور رو بردید! 🎉' : 'دور رو باختید'}
         </div>
         <div className="mt-3 text-light-100">
-          دست‌های برده: {result.tricksWon?.[0] ?? 0} - {result.tricksWon?.[1] ?? 0}
+          دست‌های برده: {result.tricksWon?.[myTeam] ?? 0} - {result.tricksWon?.[oppTeam] ?? 0}
         </div>
         <div className="mt-1 text-sm text-light-300">دور بعدی به‌زودی شروع می‌شود...</div>
       </div>
@@ -311,6 +317,8 @@ function RoundOverOverlay({ result, yourTeam }) {
 }
 
 function MatchOverOverlay({ result, yourTeam, yourSeat, onLeave }) {
+  const myTeam = yourTeam ?? 0;
+  const oppTeam = myTeam === 0 ? 1 : 0;
   const youWon = result.winningTeam === yourTeam;
   const yourRankChange = result.rankChanges?.find((r) => r.seat === yourSeat);
   const yourCoinReward = result.coinRewards?.find((r) => r.seat === yourSeat);
@@ -322,7 +330,7 @@ function MatchOverOverlay({ result, yourTeam, yourSeat, onLeave }) {
           {youWon ? '🏆 بازی رو بردید!' : 'بازی رو باختید'}
         </div>
         <div className="mt-4 font-semibold text-light-100">
-          ست‌های برده: {result.setsWon?.[0] ?? 0} - {result.setsWon?.[1] ?? 0}
+          ست‌های برده: {result.setsWon?.[myTeam] ?? 0} - {result.setsWon?.[oppTeam] ?? 0}
         </div>
 
         {yourCoinReward && (

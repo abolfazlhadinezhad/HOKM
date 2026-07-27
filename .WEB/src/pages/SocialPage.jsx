@@ -4,15 +4,15 @@ export default function SocialPage() {
   const navigate = useNavigate();
 
   return (
-    <div className="min-h-full bg-gradient-to-b from-dark-900 to-dark-800 px-6 pt-7">
-      <div className="text-2xl font-bold text-light-100">اجتماعی</div>
+    <div className="min-h-full px-6 pt-7">
+      <div className="text-gold-gradient text-2xl font-black">اجتماعی</div>
 
       <div className="mt-5 flex flex-col gap-3.5">
         <SocialMenuCard
           icon="👥"
           title="دوستان"
           subtitle="لیست دوستان، درخواست‌ها و دعوت به بازی"
-          accentColor="#3B82F6"
+          accentColor="#D4A94C"
           onClick={() => navigate('/friends')}
         />
         <SocialMenuCard
@@ -26,7 +26,7 @@ export default function SocialPage() {
           icon="💬"
           title="پیام‌ها"
           subtitle="گفتگوی خصوصی با دوستانت"
-          accentColor="#1D4ED8"
+          accentColor="#C0435A"
           onClick={() => navigate('/messages')}
         />
       </div>
@@ -38,7 +38,7 @@ function SocialMenuCard({ icon, title, subtitle, accentColor, onClick }) {
   return (
     <button
       onClick={onClick}
-      className="flex items-center gap-4 rounded-[18px] bg-white/5 px-5 py-4.5 text-right hover:bg-white/[0.07]"
+      className="gold-frame flex items-center gap-4 rounded-[18px] px-5 py-4.5 text-right transition hover:border-gold-500/30 hover:bg-white/[0.04]"
     >
       <div
         className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-xl"
@@ -50,6 +50,7 @@ function SocialMenuCard({ icon, title, subtitle, accentColor, onClick }) {
         <div className="font-semibold text-light-100">{title}</div>
         <div className="text-sm text-light-300">{subtitle}</div>
       </div>
+      <span className="text-gold-500/40">‹</span>
     </button>
   );
 }

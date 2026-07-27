@@ -3,12 +3,15 @@
 //
 // یک HokmRoundEngine فقط مسئول یک دوره (۱۳ دست، تا ۷ تریک) هست. این فایل
 // دور اون رو wrap می‌کنه: وقتی یک دور با ROUND_OVER تموم می‌شه، ست تیم برنده
-// رو یکی زیاد می‌کنه، و اگه بازی هنوز تموم نشده، حاکم دور بعد رو (چرخشی، از
-// نفر بعد از حاکم قبلی) تعیین می‌کنه و یک HokmRoundEngine جدید می‌سازه.
+// رو یکی زیاد می‌کنه، و اگه بازی هنوز تموم نشده، حاکم دور بعد رو طبق قانون
+// «حاکم فقط با باختن تیمش عوض می‌شه، و در اون صورت به‌صورت تصادفی بین دو
+// نفر تیم برنده انتخاب می‌شه» تعیین می‌کنه (نگاه کن به startNextRound) و
+// یک HokmRoundEngine جدید می‌سازه.
 //
 // فعلاً هر ست برد = ۱ امتیاز (کت/حاکم‌کت بعداً اضافه می‌شه).
 
 const { HokmRoundEngine, PHASES } = require('./gameEngine');
+const { TEAM_OF_SEAT, PLAYERS_COUNT } = require('./constants');
 
 const SETS_TO_WIN_MATCH = 7;
 
@@ -100,11 +103,11 @@ class HokmMatchEngine {
    * دور بعدی رو شروع می‌کنه (پخش تکی برای تعیین حاکم جدید). فقط وقتی
    * matchPhase هنوز IN_PROGRESS باشه و دور قبلی ROUND_OVER باشه مجازه.
    *
-   * طبق قانون رایج حکم، حاکمِ دور جدید عضوی از تیمیه که دور قبل رو برده -
-   * نه چرخشی از حاکم قبلی (که می‌تونست یعنی تیم بازنده دوباره حاکم بشه).
-   * دقیق‌ترین و رایج‌ترین قرارداد: کسی که آخرین دست (تریک) اون دور رو برده
-   * حاکم بعدیه؛ قبلاً اینجا اشتباهاً از nextSeat(previousHakem) استفاده
-   * می‌شد که کاملاً مستقل از این‌که کدوم تیم برده بود عمل می‌کرد.
+   * قانون تعیین حاکمِ دور بعد:
+   * - اگه تیمِ حاکمِ دور قبل همون دور رو برده باشه، همون حاکم برای دور بعد
+   *   هم حاکم می‌مونه (حاکم فقط با باختن تیمش عوض می‌شه).
+   * - اگه تیم حریف برده باشه، حاکمِ جدید بین همون دو نفرِ تیم برنده به‌صورت
+   *   تصادفی انتخاب می‌شه (نه لزوماً کسی که آخرین دست/تریک رو برده).
    *
    * @returns {{ hakemSeat: number, revealSequence: Array }}
    */
@@ -116,11 +119,28 @@ class HokmMatchEngine {
       throw new Error('دور جاری هنوز تموم نشده');
     }
 
-    const nextHakemSeat = this.roundEngine.roundResult.lastTrickWinnerSeat;
+    const previousHakemSeat = this.roundEngine.hakemSeat;
+    const { winningTeam } = this.roundEngine.roundResult;
+
+    let nextHakemSeat;
+    if (TEAM_OF_SEAT[previousHakemSeat] === winningTeam) {
+      // تیم حاکم برده - حاکم عوض نمی‌شه
+      nextHakemSeat = previousHakemSeat;
+    } else {
+      // تیم حریف برده - حاکم جدید تصادفی از بین دو نفر تیم برنده انتخاب می‌شه
+      const winningTeamSeats = [];
+      for (let seat = 0; seat < PLAYERS_COUNT; seat += 1) {
+        if (TEAM_OF_SEAT[seat] === winningTeam) winningTeamSeats.push(seat);
+      }
+      const pickIndex = Math.floor(this.rng() * winningTeamSeats.length);
+      nextHakemSeat = winningTeamSeats[pickIndex];
+    }
+
     this.roundNumber += 1;
     this.roundEngine = new HokmRoundEngine({
       rng: this.rng,
       startSeat: nextHakemSeat,
+      forcedHakemSeat: nextHakemSeat,
     });
 
     return this.roundEngine.dealForHakem();

@@ -175,12 +175,12 @@ export default function FriendsPage() {
   }
 
   return (
-    <div className="min-h-full bg-gradient-to-b from-dark-900 to-dark-800 px-5 pb-8">
+    <div className="min-h-full px-5 pb-8">
       <div className="flex items-center gap-2 py-3">
         <button onClick={() => navigate(-1)} className="rounded-full p-2 text-light-200 hover:bg-white/5">
           ↩️
         </button>
-        <span className="font-bold text-light-100">دوستان</span>
+        <span className="text-gold-gradient font-bold">دوستان</span>
       </div>
 
       {/* Search by username */}
@@ -189,7 +189,7 @@ export default function FriendsPage() {
           value={searchQuery}
           onChange={(e) => onSearchChange(e.target.value)}
           placeholder="جست‌وجو با نام کاربری (مثلاً player_244140)"
-          className="w-full rounded-xl border border-white/15 bg-transparent px-3.5 py-2.5 text-light-100 outline-none focus:border-blue-500"
+          className="w-full rounded-xl border border-gold-500/20 bg-wine-800/40 px-3.5 py-2.5 text-light-100 outline-none focus:border-gold-500"
         />
         {isSearching && (
           <div className="absolute left-3 top-1/2 -translate-y-1/2">
@@ -204,7 +204,7 @@ export default function FriendsPage() {
             <div className="px-1 py-2 text-sm text-light-300">کاربری با این نام پیدا نشد</div>
           ) : (
             searchResults.map((u) => (
-              <div key={u.userId} className="flex items-center justify-between rounded-2xl bg-white/[0.03] px-4 py-3">
+              <div key={u.userId} className="flex items-center justify-between rounded-2xl border border-gold-500/10 bg-wine-800/40 px-4 py-3">
                 <div>
                   <div className="text-light-100">{u.displayName || u.username}</div>
                   <div className="text-xs text-light-300">{u.username}</div>
@@ -222,7 +222,7 @@ export default function FriendsPage() {
       )}
 
       {/* Tabs */}
-      <div className="mt-4 flex gap-1 rounded-2xl bg-white/[0.04] p-1">
+      <div className="mt-4 flex gap-1 rounded-2xl border border-gold-500/10 bg-wine-800/60 p-1">
         <FTab label="دوستان" count={friends.length} selected={tab === 'FRIENDS'} onClick={() => setTab('FRIENDS')} />
         <FTab
           label="درخواست‌ها"
@@ -242,14 +242,14 @@ export default function FriendsPage() {
             <EmptyState icon="👥" title="هنوز دوستی اضافه نکردی" />
           ) : (
             friends.map((f) => (
-              <div key={f.userId} className="flex items-center justify-between rounded-2xl bg-white/[0.03] px-4 py-3">
+              <div key={f.userId} className="flex items-center justify-between rounded-2xl border border-gold-500/10 bg-wine-800/40 px-4 py-3">
                 <span className="text-light-100">{f.displayName || f.username}</span>
                 <div className="flex items-center gap-3">
                   <button
                     onClick={() => navigate(`/chat/direct/${f.userId}?name=${encodeURIComponent(f.displayName || f.username)}`)}
                     disabled={pendingId === f.userId}
                     title="چت"
-                    className="text-blue-500 disabled:opacity-50"
+                    className="text-gold-400 disabled:opacity-50"
                   >
                     💬
                   </button>
@@ -279,7 +279,7 @@ export default function FriendsPage() {
             ) : (
               <>
                 {incoming.map((r) => (
-                  <div key={r.requestId} className="flex items-center justify-between rounded-2xl bg-white/[0.03] px-4 py-3">
+                  <div key={r.requestId} className="flex items-center justify-between rounded-2xl border border-gold-500/10 bg-wine-800/40 px-4 py-3">
                     <span className="text-light-100">{r.displayName || r.username}</span>
                     <div className="flex gap-2">
                       <button
@@ -300,7 +300,7 @@ export default function FriendsPage() {
                   </div>
                 ))}
                 {outgoing.map((r) => (
-                  <div key={r.requestId} className="flex items-center justify-between rounded-2xl bg-white/[0.03] px-4 py-3">
+                  <div key={r.requestId} className="flex items-center justify-between rounded-2xl border border-gold-500/10 bg-wine-800/40 px-4 py-3">
                     <span className="text-light-300">{r.displayName || r.username} (ارسال‌شده)</span>
                     <button
                       onClick={() => cancelRequest(r.requestId)}
@@ -343,7 +343,7 @@ function SearchResultAction({ user, isPending, onSend, onAccept }) {
       );
     default:
       return (
-        <button onClick={onSend} className="rounded-xl bg-blue-600 px-3.5 py-1.5 text-sm text-white">
+        <button onClick={onSend} className="rounded-xl bg-gold-sheen-soft px-3.5 py-1.5 text-sm font-semibold text-dark-900">
           ➕ افزودن
         </button>
       );
@@ -354,8 +354,8 @@ function FTab({ label, count, selected, onClick }) {
   return (
     <button
       onClick={onClick}
-      className={`flex-1 rounded-xl py-2.5 text-sm font-semibold ${
-        selected ? 'bg-blue-500 text-white' : 'text-light-300'
+      className={`flex-1 rounded-xl py-2.5 text-sm font-semibold transition ${
+        selected ? 'bg-gold-sheen-soft text-dark-900' : 'text-light-300'
       }`}
     >
       {label} {count > 0 && `(${count})`}

@@ -44,20 +44,21 @@ export default function RankPage() {
   const leaderboard = tab === 'GLOBAL' ? globalLeaderboard : friendsLeaderboard;
 
   return (
-    <div className="min-h-full bg-gradient-to-b from-dark-900 to-dark-800 px-5 pb-8">
+    <div className="min-h-full px-5 pb-8">
       <div className="flex items-center gap-2 py-3">
-        <span className="text-lg font-bold text-light-100">رتبه و آمار</span>
+        <span className="text-gold-gradient text-lg font-black">رتبه و آمار</span>
       </div>
 
       {/* My summary card */}
-      <div className="rounded-[20px] bg-white/[0.04] p-5">
+      <div className="gold-frame relative overflow-hidden rounded-[20px] p-5">
+        <div className="pointer-events-none absolute -left-8 -top-8 h-28 w-28 rounded-full bg-gold-400/10 blur-2xl" />
         {isLoadingSummary || !mySummary ? (
           <div className="flex h-28 items-center justify-center">
             <Spinner size={28} />
           </div>
         ) : (
           <>
-            <div className="flex items-center">
+            <div className="relative flex items-center">
               <TierBadge tier={mySummary.tier} size={56} />
               <div className="mr-4">
                 <div className="text-lg font-bold" style={{ color: tierInfo(mySummary.tier).color }}>
@@ -68,27 +69,27 @@ export default function RankPage() {
               <div className="flex-1" />
               {mySummary.globalRank != null && (
                 <div className="text-center">
-                  <div className="text-lg font-bold text-light-100">#{mySummary.globalRank}</div>
+                  <div className="text-lg font-bold text-gold-300">#{mySummary.globalRank}</div>
                   <div className="text-xs text-light-300">جایگاه جهانی</div>
                 </div>
               )}
             </div>
 
-            <div className="mt-4 flex justify-between">
+            <div className="relative mt-4 flex justify-between border-t border-gold-500/10 pt-4">
               <StatColumn label="بازی‌ها" value={mySummary.gamesPlayed} />
               <StatColumn label="برد‌ها" value={mySummary.gamesWon} />
               <StatColumn label="درصد برد" value={`${mySummary.winRate}٪`} />
             </div>
 
             {mySummary.season?.name && (
-              <div className="mt-3.5 text-center text-xs text-light-300">{mySummary.season.name}</div>
+              <div className="relative mt-3.5 text-center text-xs text-light-300">{mySummary.season.name}</div>
             )}
           </>
         )}
       </div>
 
       {/* Tabs */}
-      <div className="mt-4 flex gap-1 rounded-2xl bg-white/[0.04] p-1">
+      <div className="mt-4 flex gap-1 rounded-2xl border border-gold-500/10 bg-wine-800/60 p-1">
         <LbTab label="جهانی" icon="🌍" selected={tab === 'GLOBAL'} onClick={() => selectTab('GLOBAL')} />
         <LbTab label="دوستان" icon="👥" selected={tab === 'FRIENDS'} onClick={() => selectTab('FRIENDS')} />
       </div>
@@ -144,8 +145,8 @@ function LbTab({ label, icon, selected, onClick }) {
   return (
     <button
       onClick={onClick}
-      className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2.5 text-sm font-semibold ${
-        selected ? 'bg-blue-500 text-white' : 'text-light-300'
+      className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2.5 text-sm font-semibold transition ${
+        selected ? 'bg-gold-sheen-soft text-dark-900' : 'text-light-300'
       }`}
     >
       <span>{icon}</span>
@@ -161,7 +162,7 @@ function LeaderboardRow({ entry, currentUserId }) {
   return (
     <div
       className={`flex items-center rounded-2xl px-3.5 py-3 ${
-        isSelf ? 'bg-blue-500/[0.14]' : 'bg-white/[0.03]'
+        isSelf ? 'border border-gold-500/30 bg-gold-500/[0.10]' : 'border border-transparent bg-white/[0.03]'
       }`}
     >
       <span className="w-8 text-center text-base text-light-300">{entry.rank}</span>

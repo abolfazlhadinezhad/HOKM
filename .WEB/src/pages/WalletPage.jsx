@@ -76,16 +76,16 @@ export default function WalletPage() {
   const claimed = dailyStatus?.claimedToday === true;
 
   return (
-    <div className="min-h-full bg-gradient-to-b from-dark-900 to-dark-800 px-5 pb-8">
+    <div className="min-h-full px-5 pb-8">
       <div className="flex items-center gap-2 py-3">
         <button onClick={() => navigate(-1)} className="rounded-full p-2 text-light-200 hover:bg-white/5">
           ↩️
         </button>
-        <span className="font-bold text-light-100">کیف‌پول</span>
+        <span className="text-gold-gradient font-bold">کیف‌پول</span>
       </div>
 
       {/* Balance card */}
-      <div className="rounded-2xl bg-white/[0.04] p-5">
+      <div className="gold-frame rounded-2xl p-5">
         {isLoadingWallet && !wallet ? (
           <div className="flex h-20 items-center justify-center">
             <Spinner size={28} />
@@ -93,13 +93,13 @@ export default function WalletPage() {
         ) : (
           <div className="flex justify-around">
             <div className="text-center">
-              <div className="text-2xl font-bold text-accentyellow-400">🪙 {wallet?.coinBalance ?? 0}</div>
+              <div className="text-2xl font-bold text-gold-300">🪙 {wallet?.coinBalance ?? 0}</div>
               <div className="mt-1 text-sm text-light-300">سکه</div>
             </div>
             <div className="text-center">
-              <div className="text-2xl font-bold text-blue-400">💎 {wallet?.gemBalance ?? 0}</div>
+              <div className="text-2xl font-bold text-suitred">💎 {wallet?.gemBalance ?? 0}</div>
               <div className="mt-1 text-sm text-light-300">الماس</div>
-              <button onClick={() => navigate('/gem-store')} className="mt-1 text-xs text-blue-500">
+              <button onClick={() => navigate('/gem-store')} className="mt-1 text-xs text-gold-400">
                 خرید الماس
               </button>
             </div>
@@ -109,24 +109,24 @@ export default function WalletPage() {
 
       {/* Daily reward */}
       <div
-        className="mt-4 flex items-center gap-3.5 rounded-[18px] px-4.5 py-4"
+        className={`mt-4 flex items-center gap-3.5 rounded-[18px] px-4.5 py-4 ${claimed ? 'border border-gold-500/10' : 'border border-gold-300/40'}`}
         style={
           claimed
             ? { backgroundColor: 'rgba(255,255,255,0.04)' }
-            : { background: 'linear-gradient(90deg, #F59E0B, #D97706)' }
+            : { background: 'linear-gradient(90deg, #E0B860, #BF8F2E)' }
         }
       >
         <div
           className="flex h-11 w-11 items-center justify-center rounded-xl"
-          style={{ backgroundColor: claimed ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.2)' }}
+          style={{ backgroundColor: claimed ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.25)' }}
         >
           {claimed ? '✅' : '🎁'}
         </div>
         <div className="flex-1">
-          <div className={`font-bold ${claimed ? 'text-light-100' : 'text-white'}`}>
+          <div className={`font-bold ${claimed ? 'text-light-100' : 'text-dark-900'}`}>
             {claimed ? 'جایزه‌ی امروز رو گرفتی' : 'جایزه‌ی روزانه‌ات رو بگیر'}
           </div>
-          <div className={`text-sm ${claimed ? 'text-light-300' : 'text-white/85'}`}>
+          <div className={`text-sm ${claimed ? 'text-light-300' : 'text-dark-800/80'}`}>
             {!dailyStatus
               ? 'در حال بارگذاری...'
               : claimed
@@ -136,13 +136,12 @@ export default function WalletPage() {
         </div>
         {!claimed &&
           (isClaiming ? (
-            <Spinner size={22} className="border-white/40 border-t-white" />
+            <Spinner size={22} className="border-dark-900/30 border-t-dark-900" />
           ) : (
             <button
               onClick={claimDailyReward}
               disabled={!dailyStatus}
-              className="rounded-lg bg-white px-3.5 py-2 text-sm font-bold"
-              style={{ color: '#D97706' }}
+              className="rounded-lg bg-dark-900 px-3.5 py-2 text-sm font-bold text-gold-300"
             >
               دریافت
             </button>
@@ -152,9 +151,9 @@ export default function WalletPage() {
       {/* Shop entry */}
       <button
         onClick={() => navigate('/shop')}
-        className="mt-4 flex w-full items-center gap-3.5 rounded-2xl bg-white/[0.04] px-4.5 py-3.5 text-right"
+        className="gold-frame mt-4 flex w-full items-center gap-3.5 rounded-2xl px-4.5 py-3.5 text-right"
       >
-        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-500/18 text-blue-400">🛍️</div>
+        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-gold-500/18 text-gold-300">🛍️</div>
         <div>
           <div className="font-semibold text-light-100">شاپ</div>
           <div className="text-sm text-light-300">طرح کارت، تم میز و بیشتر</div>
@@ -181,7 +180,7 @@ export default function WalletPage() {
                   <Spinner size={20} />
                 </div>
               ) : (
-                <button onClick={() => loadTransactions(false)} className="py-3 text-center text-sm text-blue-500">
+                <button onClick={() => loadTransactions(false)} className="py-3 text-center text-sm text-gold-400">
                   نمایش بیشتر
                 </button>
               ))}
@@ -193,7 +192,7 @@ export default function WalletPage() {
       <Modal open={Boolean(claimResult)} onClose={() => setClaimResult(null)}>
         <div className="text-3xl">🎉</div>
         <div className="mt-2 text-lg font-bold text-light-100">جایزه‌ت رو گرفتی!</div>
-        <div className="mt-1 font-bold text-accentyellow-400">+{claimResult?.rewardCoin} سکه</div>
+        <div className="mt-1 font-bold text-gold-300">+{claimResult?.rewardCoin} سکه</div>
         <Button variant="primary" className="mt-5 w-full py-2.5" onClick={() => setClaimResult(null)}>
           باشه
         </Button>

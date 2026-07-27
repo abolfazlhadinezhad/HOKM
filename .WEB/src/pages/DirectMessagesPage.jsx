@@ -30,12 +30,12 @@ export default function DirectMessagesPage() {
   }
 
   return (
-    <div className="min-h-full bg-gradient-to-b from-dark-900 to-dark-800 px-5 pb-8">
+    <div className="min-h-full px-5 pb-8">
       <div className="flex items-center gap-2 py-3">
         <button onClick={() => navigate(-1)} className="rounded-full p-2 text-light-200 hover:bg-white/5">
           ↩️
         </button>
-        <span className="font-bold text-light-100">پیام‌ها</span>
+        <span className="text-gold-gradient font-bold">پیام‌ها</span>
       </div>
 
       {isLoading ? (
@@ -50,7 +50,7 @@ export default function DirectMessagesPage() {
             <button
               key={c.userId}
               onClick={() => navigate(`/chat/direct/${c.userId}?name=${encodeURIComponent(c.displayName || c.username)}`)}
-              className="flex items-center gap-3 rounded-2xl px-3 py-3 text-right hover:bg-white/[0.04]"
+              className="flex items-center gap-3 rounded-2xl px-3 py-3 text-right transition hover:bg-gold-500/[0.06]"
             >
               <Avatar username={c.displayName || c.username} />
               <div className="min-w-0 flex-1">

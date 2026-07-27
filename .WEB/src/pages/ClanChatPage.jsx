@@ -96,8 +96,8 @@ export default function ClanChatPage() {
   }
 
   return (
-    <div className="flex h-screen flex-col bg-dark-900">
-      <div className="flex items-center gap-2 border-b border-white/10 px-3 py-3">
+    <div className="felt-bg flex h-screen flex-col">
+      <div className="flex items-center gap-2 border-b border-gold-500/[0.14] bg-dark-850/60 px-3 py-3">
         <button onClick={() => navigate(-1)} className="rounded-full p-2 text-light-200 hover:bg-white/5">
           ↩️
         </button>

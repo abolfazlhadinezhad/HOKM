@@ -80,22 +80,22 @@ export default function GemStorePage() {
   }
 
   return (
-    <div className="min-h-full bg-gradient-to-b from-dark-900 to-dark-800 px-5 pb-8">
+    <div className="min-h-full px-5 pb-8">
       <div className="flex items-center gap-2 py-3">
         <button onClick={() => navigate(-1)} className="rounded-full p-2 text-light-200 hover:bg-white/5">
           ↩️
         </button>
-        <span className="font-bold text-light-100">خرید الماس</span>
+        <span className="text-gold-gradient font-bold">خرید الماس</span>
         <div className="flex-1" />
         {wallet && (
-          <span className="flex items-center gap-1 rounded-full bg-blue-500/15 px-3 py-1.5 text-sm text-blue-400">
+          <span className="flex items-center gap-1 rounded-full border border-suitred/25 bg-suitred/10 px-3 py-1.5 text-sm text-suitred">
             💎 {wallet.gemBalance}
           </span>
         )}
       </div>
 
       {isAwaitingPayment && (
-        <div className="mb-3 flex items-center gap-2 rounded-xl bg-blue-500/10 px-3.5 py-2.5 text-sm text-blue-400">
+        <div className="mb-3 flex items-center gap-2 rounded-xl border border-gold-500/15 bg-gold-500/10 px-3.5 py-2.5 text-sm text-gold-300">
           <Spinner size={16} />
           در انتظار تکمیل پرداخت... با بستن تب پرداخت، موجودی به‌روزرسانی می‌شود
         </div>
@@ -108,8 +108,8 @@ export default function GemStorePage() {
       ) : (
         <div className="flex flex-col gap-3">
           {packages.map((pkg) => (
-            <div key={pkg.id} className="flex items-center gap-3.5 rounded-[18px] bg-white/[0.04] px-4.5 py-4">
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-500/16 text-xl text-blue-400">
+            <div key={pkg.id} className="gold-frame flex items-center gap-3.5 rounded-[18px] px-4.5 py-4">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-suitred/16 text-xl text-suitred">
                 💎
               </div>
               <div className="flex-1">
@@ -121,7 +121,7 @@ export default function GemStorePage() {
               ) : (
                 <button
                   onClick={() => buyPackage(pkg)}
-                  className="rounded-lg bg-blue-500 px-3.5 py-2 text-sm font-bold text-white"
+                  className="rounded-lg bg-gold-sheen-soft px-3.5 py-2 text-sm font-bold text-dark-900"
                 >
                   {pkg.priceToman?.toLocaleString('fa-IR')} تومان
                 </button>

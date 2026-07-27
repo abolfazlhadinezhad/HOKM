@@ -112,12 +112,12 @@ export default function MatchmakingPage() {
   }
 
   return (
-    <div className="flex h-screen flex-col items-center justify-center bg-dark-900 px-6 text-center">
+    <div className="felt-bg flex h-screen flex-col items-center justify-center px-6 text-center">
       {uiState === 'SEARCHING' ? (
         <>
           <div className="relative flex h-28 w-28 items-center justify-center">
-            <div className="absolute inset-0 animate-ping rounded-full bg-blue-500/20" />
-            <div className="flex h-20 w-20 items-center justify-center rounded-full bg-blue-600 text-3xl">🔍</div>
+            <div className="absolute inset-0 animate-ping rounded-full bg-gold-500/20" />
+            <div className="flex h-20 w-20 items-center justify-center rounded-full bg-gold-sheen-soft text-3xl">🔍</div>
           </div>
           <div className="mt-8 text-xl font-bold text-light-100">
             در حال جست‌وجوی {QUEUE_TYPES[queueType] || queueType}...
@@ -139,7 +139,7 @@ export default function MatchmakingPage() {
         <>
           <div className="text-4xl">⚠️</div>
           <div className="mt-4 font-semibold text-light-100">{errorMessage}</div>
-          <button onClick={() => navigate(-1)} className="mt-6 text-sm text-blue-400">
+          <button onClick={() => navigate(-1)} className="mt-6 text-sm text-gold-400">
             بازگشت
           </button>
         </>

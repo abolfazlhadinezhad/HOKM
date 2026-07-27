@@ -173,7 +173,7 @@ export default function ClanPage() {
   const myWeeklyScore = weeklyLeaderboard?.entries?.find((e) => e.clanId === myClan?.id);
 
   return (
-    <div className="min-h-full bg-gradient-to-b from-dark-900 to-dark-800 px-5 pb-8">
+    <div className="min-h-full px-5 pb-8">
       <div className="flex items-center gap-2 py-3">
         <button onClick={() => navigate(-1)} className="rounded-full p-2 text-light-200 hover:bg-white/5">
           ↩️
@@ -188,7 +188,7 @@ export default function ClanPage() {
       ) : myClan ? (
         <div>
           {/* Clan header */}
-          <div className="rounded-2xl bg-white/[0.04] p-5">
+          <div className="gold-frame rounded-2xl p-5">
             <div className="flex items-center gap-3">
               <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#CD7F32]/20 text-2xl">
                 🎖️
@@ -204,7 +204,7 @@ export default function ClanPage() {
             </div>
             {myClan.description && <div className="mt-3 text-sm text-light-300">{myClan.description}</div>}
             {myWeeklyScore && (
-              <div className="mt-3 flex items-center gap-1.5 text-sm text-accentyellow-400">
+              <div className="mt-3 flex items-center gap-1.5 text-sm text-gold-300">
                 🏆 رتبه‌ی هفتگی #{myWeeklyScore.rank} · {myWeeklyScore.score} امتیاز
               </div>
             )}
@@ -213,7 +213,7 @@ export default function ClanPage() {
           {/* Clan chat button */}
           <button
             onClick={() => navigate(`/chat/clan/${myClan.id}`)}
-            className="mt-3 flex w-full items-center gap-3 rounded-2xl bg-blue-500/10 px-4 py-3 text-blue-400"
+            className="mt-3 flex w-full items-center gap-3 rounded-2xl border border-gold-500/15 bg-gold-500/10 px-4 py-3 text-gold-300"
           >
             <span>💬</span>
             چت کلن
@@ -273,9 +273,9 @@ export default function ClanPage() {
               onChange={(e) => setSearchQuery(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && searchClans()}
               placeholder="جست‌وجوی کلن..."
-              className="flex-1 rounded-xl border border-white/15 bg-transparent px-3.5 py-2.5 text-light-100 outline-none focus:border-blue-500"
+              className="flex-1 rounded-xl border border-gold-500/20 bg-wine-800/40 px-3.5 py-2.5 text-light-100 outline-none focus:border-gold-500"
             />
-            <button onClick={searchClans} className="rounded-xl bg-blue-600 px-4 text-white">
+            <button onClick={searchClans} className="rounded-xl bg-gold-sheen-soft px-4 text-dark-900">
               🔍
             </button>
           </div>
@@ -289,7 +289,7 @@ export default function ClanPage() {
               <EmptyState icon="🎖️" title="کلنی پیدا نشد" subtitle="یک کلن جدید بساز یا جست‌وجو کن" />
             ) : (
               searchResults.map((clan) => (
-                <div key={clan.id} className="flex items-center justify-between rounded-2xl bg-white/[0.03] px-4 py-3">
+                <div key={clan.id} className="flex items-center justify-between rounded-2xl border border-gold-500/10 bg-wine-800/40 px-4 py-3">
                   <div>
                     <div className="text-light-100">
                       {clan.name} <span className="text-light-300">[{clan.tag}]</span>
@@ -299,7 +299,7 @@ export default function ClanPage() {
                   <button
                     onClick={() => joinClan(clan.id)}
                     disabled={pendingTargetId === clan.id || (clan.memberCount ?? 0) >= (clan.capacity ?? Infinity)}
-                    className="rounded-lg bg-blue-600 px-3 py-1.5 text-sm text-white disabled:opacity-50"
+                    className="rounded-lg bg-gold-sheen-soft px-3 py-1.5 text-sm font-semibold text-dark-900 disabled:opacity-50"
                   >
                     {pendingTargetId === clan.id ? (
                       <Spinner size={14} />
@@ -329,9 +329,9 @@ export default function ClanPage() {
                 {weeklyLeaderboard.entries.map((entry) => (
                   <div
                     key={entry.clanId}
-                    className="flex items-center gap-3 rounded-xl bg-white/[0.04] px-3.5 py-2.5"
+                    className="flex items-center gap-3 rounded-xl border border-gold-500/10 bg-wine-800/40 px-3.5 py-2.5"
                   >
-                    <span className="w-9 text-center text-lg font-bold text-accentyellow-400">#{entry.rank}</span>
+                    <span className="w-9 text-center text-lg font-bold text-gold-300">#{entry.rank}</span>
                     <div className="min-w-0 flex-1">
                       <div className="truncate font-semibold text-light-100">{entry.name}</div>
                       <div className="text-xs text-light-300">[{entry.tag}]</div>
@@ -379,9 +379,9 @@ function ClanMemberRow({ member, isMe, canManage, isLeader, isPending, onKick, o
   const [showMenu, setShowMenu] = useState(false);
 
   return (
-    <div className="relative flex items-center justify-between rounded-xl bg-white/[0.03] px-3.5 py-2.5">
+    <div className="relative flex items-center justify-between rounded-xl border border-gold-500/10 bg-wine-800/40 px-3.5 py-2.5">
       <div className="flex items-center gap-2.5">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-blue-500 to-dark-800 text-sm font-bold text-white">
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-gold-400 to-gold-700 text-sm font-bold text-white">
           {(member.displayName || member.username || '؟').charAt(0).toUpperCase()}
         </div>
         <div>
@@ -410,7 +410,7 @@ function ClanMemberRow({ member, isMe, canManage, isLeader, isPending, onKick, o
             <>
               {/* بک‌دراپ نامرئی برای بستن منو با کلیک بیرون */}
               <div className="fixed inset-0 z-10" onClick={() => setShowMenu(false)} />
-              <div className="absolute left-0 top-full z-20 mt-1 w-44 overflow-hidden rounded-xl bg-dark-800 py-1 text-right shadow-2xl">
+              <div className="absolute left-0 top-full z-20 mt-1 w-44 overflow-hidden rounded-xl border border-gold-500/20 bg-dark-800 py-1 text-right shadow-2xl">
                 {member.role === 'MEMBER' && (
                   <MenuItem
                     label="ارتقا به معاون"
@@ -479,21 +479,21 @@ function CreateClanModal({ open, onClose, onCreate, isLoading }) {
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="نام کلن"
-          className="rounded-xl border border-white/15 bg-transparent px-3.5 py-2.5 text-light-100 outline-none focus:border-blue-500"
+          className="rounded-xl border border-gold-500/20 bg-wine-800/40 px-3.5 py-2.5 text-light-100 outline-none focus:border-gold-500"
         />
         <input
           value={tag}
           onChange={(e) => setTag(e.target.value.toUpperCase().slice(0, 6))}
           placeholder="مخفف کلن (۲ تا ۶ حرف)"
           maxLength={6}
-          className="rounded-xl border border-white/15 bg-transparent px-3.5 py-2.5 text-light-100 outline-none focus:border-blue-500"
+          className="rounded-xl border border-gold-500/20 bg-wine-800/40 px-3.5 py-2.5 text-light-100 outline-none focus:border-gold-500"
         />
         <textarea
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           placeholder="توضیحات (اختیاری)"
           rows={2}
-          className="rounded-xl border border-white/15 bg-transparent px-3.5 py-2.5 text-light-100 outline-none focus:border-blue-500"
+          className="rounded-xl border border-gold-500/20 bg-wine-800/40 px-3.5 py-2.5 text-light-100 outline-none focus:border-gold-500"
         />
       </div>
       <div className="mt-5 flex gap-2">
@@ -503,7 +503,7 @@ function CreateClanModal({ open, onClose, onCreate, isLoading }) {
         <button
           onClick={() => onCreate(name, tag, description)}
           disabled={isLoading || name.trim().length < 3 || tag.trim().length < 2}
-          className="flex-1 rounded-xl bg-blue-600 py-2.5 text-white disabled:opacity-50"
+          className="flex-1 rounded-xl bg-gold-sheen-soft py-2.5 font-semibold text-dark-900 disabled:opacity-50"
         >
           {isLoading ? <Spinner size={16} className="mx-auto" /> : 'ساخت'}
         </button>

@@ -22,8 +22,16 @@ export default function RoomPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState(null);
   const [justCopied, setJustCopied] = useState(false);
-  const [didAutoStart, setDidAutoStart] = useState(false);
   const [showInviteDialog, setShowInviteDialog] = useState(false);
+  // React.StrictMode (توسعه) هر افکت رو mount → cleanup → mount دوباره، همه
+  // synchronous و توی همون tick اجرا می‌کنه. اگه didAutoStart یک useState بود،
+  // mount دوم با state تازه (didAutoStart=false) دوباره اجرا می‌شد و یک
+  // game:start دومِ واقعی به سرور می‌فرستاد - سرور چون بازی از mount اول از
+  // قبل IN_PROGRESS شده بود خطای «این room از قبل شروع شده» برمی‌گردوند (که
+  // به‌صورت toast قرمز دیده می‌شد) درست همون لحظه‌ای که game:started اول هم
+  // می‌رسید و به صفحه‌ی بازی navigate می‌کرد. یک ref بین mount/remount های
+  // StrictMode مشترک می‌مونه، پس اینجا جلوی ارسال دوباره‌ی game:start رو می‌گیره.
+  const didAutoStartRef = useRef(false);
   // با useState/useRoomStore وضعیتِ gameStarted رو می‌خونیم، ولی چون navigate
   // به /game/:roomId خودش باعث unmount این کامپوننت می‌شه، ریسک این هست که
   // cleanup effect پایین (خط ~44) قبل از این‌که مطمئن باشیم دیگه هرگز leaveRoom
@@ -86,11 +94,11 @@ export default function RoomPage() {
     if (gameStarted) {
       navigatingToGameRef.current = true;
       navigate(`/game/${roomId}`, { replace: true });
-    } else if (isAiRoom && !didAutoStart && roomState?.seats?.filter((s) => s.userId).length === 4 && roomState?.yourSeat === 0) {
-      setDidAutoStart(true);
+    } else if (isAiRoom && !didAutoStartRef.current && roomState?.seats?.filter((s) => s.userId).length === 4 && roomState?.yourSeat === 0) {
+      didAutoStartRef.current = true;
       socketManager.startGame();
     }
-  }, [gameStarted, roomState, isAiRoom, didAutoStart, navigate, roomId]);
+  }, [gameStarted, roomState, isAiRoom, navigate, roomId]);
 
   useEffect(() => {
     if (!justCopied) return;

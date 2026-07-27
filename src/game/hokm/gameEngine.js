@@ -34,6 +34,10 @@ class HokmRoundEngine {
    * @param {object} [options]
    * @param {Function} [options.rng] - تابع تصادفی قابل تزریق (برای تست deterministic)
    * @param {number} [options.startSeat] - seat شروع پخش اولیه‌ی تعیین حاکم
+   * @param {number} [options.forcedHakemSeat] - اگه ست بشه، حاکم این دور از قبل
+   *   مشخصه (طبق قانون «حاکمِ تیم برنده‌ی دور قبل») و dealForHakem به‌جای پخش
+   *   تکی/رندوم برای پیدا کردن آس، فقط همین seat رو به‌عنوان حاکم ثبت می‌کنه -
+   *   بدون این‌که pull از rng نیازی باشه (برای rng های تست هم پایدار می‌مونه).
    */
   constructor(options = {}) {
     this.rng = options.rng || Math.random;
@@ -52,6 +56,7 @@ class HokmRoundEngine {
     this.roundResult = null;
 
     this._initialStartSeat = options.startSeat ?? 0;
+    this._forcedHakemSeat = options.forcedHakemSeat ?? null;
   }
 
   // ==========================================================================
@@ -60,11 +65,20 @@ class HokmRoundEngine {
 
   /**
    * اجرای پخش تکی برای تعیین حاکم. باید فقط یک‌بار در ابتدای دور صدا زده بشه.
+   * اگه forcedHakemSeat ست شده باشه (دورهای بعد از دور اول - طبق قانون
+   * «حاکمِ تیم برنده‌ی دور قبل»)، به‌جای پخش/رندوم واقعی، فقط یک revealSequence
+   * خالی برمی‌گردونه و همون seat از پیش‌تعیین‌شده رو حاکم می‌کنه.
    * @returns {{ hakemSeat: number, revealSequence: Array }}
    */
   dealForHakem() {
     if (this.phase !== PHASES.HAKEM_SELECTION) {
       throw new GameStateError(`نمی‌شه تو فاز ${this.phase} حاکم رو تعیین کرد`);
+    }
+
+    if (this._forcedHakemSeat !== null) {
+      this.hakemSeat = this._forcedHakemSeat;
+      this.phase = PHASES.HOKM_SELECTION;
+      return { hakemSeat: this.hakemSeat, revealSequence: [] };
     }
 
     const { hakemSeat, revealSequence } = dealToFindHakem(this._initialStartSeat, this.rng);

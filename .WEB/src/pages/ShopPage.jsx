@@ -6,15 +6,15 @@ import { Spinner, EmptyState, ErrorBanner } from '../components/ui';
 import { Modal } from '../components/Modal';
 
 const CATEGORY_COLORS = {
-  CARD_BACK: '#3B82F6',
-  TABLE_THEME: '#22C55E',
-  BACKGROUND: '#A855F7',
+  CARD_BACK: '#D4A94C',
+  TABLE_THEME: '#4ADE80',
+  BACKGROUND: '#C084E0',
   AVATAR_FRAME: '#F59E0B',
-  AVATAR: '#EC4899',
-  USERNAME_COLOR: '#06B6D4',
-  EMOTE: '#F97316',
-  SOUND_EFFECT: '#8B5CF6',
-  WIN_ANIMATION: '#EF4444',
+  AVATAR: '#E4849A',
+  USERNAME_COLOR: '#5EC9C9',
+  EMOTE: '#F0975A',
+  SOUND_EFFECT: '#A78BDD',
+  WIN_ANIMATION: '#E0435A',
 };
 
 export default function ShopPage() {
@@ -111,26 +111,26 @@ export default function ShopPage() {
   }
 
   return (
-    <div className="min-h-full bg-gradient-to-b from-dark-900 to-dark-800">
+    <div className="min-h-full pb-4">
       {/* Header */}
-      <div className="flex items-center gap-2 px-2 py-2">
-        <span className="px-2 text-lg font-bold text-light-100">شاپ</span>
+      <div className="flex items-center gap-2 px-4 py-3">
+        <span className="text-gold-gradient px-1 text-lg font-black">شاپ</span>
         <div className="flex-1" />
         {wallet && (
           <button
             onClick={() => navigate('/wallet')}
-            className="flex items-center gap-2 rounded-xl bg-white/[0.06] px-3 py-2"
+            className="gold-frame flex items-center gap-2 rounded-xl px-3 py-2"
           >
-            <span className="text-accentyellow-400">🪙</span>
+            <span className="text-gold-300">🪙</span>
             <span className="text-sm text-light-100">{wallet.coinBalance}</span>
-            <span className="mr-2 text-blue-500">💎</span>
+            <span className="mr-2 text-suitred">💎</span>
             <span className="text-sm text-light-100">{wallet.gemBalance}</span>
           </button>
         )}
       </div>
 
       {/* Tabs */}
-      <div className="mx-5 my-1.5 flex gap-1 rounded-2xl bg-white/[0.04] p-1">
+      <div className="mx-5 my-1.5 flex gap-1 rounded-2xl border border-gold-500/10 bg-wine-800/60 p-1">
         <TabChip label="فروشگاه" selected={tab === 'STORE'} onClick={() => selectTab('STORE')} />
         <TabChip label="اقلام من" selected={tab === 'INVENTORY'} onClick={() => selectTab('INVENTORY')} />
       </div>
@@ -205,7 +205,7 @@ export default function ShopPage() {
               setInsufficientFundsFor(null);
               navigate('/gem-store');
             }}
-            className="flex-1 rounded-xl bg-blue-600 py-2.5 text-white"
+            className="flex-1 rounded-xl bg-gold-sheen-soft py-2.5 font-bold text-dark-900"
           >
             خرید الماس
           </button>
@@ -219,8 +219,8 @@ function TabChip({ label, selected, onClick }) {
   return (
     <button
       onClick={onClick}
-      className={`flex-1 rounded-xl py-2.5 text-sm font-semibold ${
-        selected ? 'bg-blue-500 text-white' : 'text-light-300'
+      className={`flex-1 rounded-xl py-2.5 text-sm font-semibold transition ${
+        selected ? 'bg-gold-sheen-soft text-dark-900' : 'text-light-300'
       }`}
     >
       {label}
@@ -232,8 +232,8 @@ function CategoryChip({ label, selected, onClick }) {
   return (
     <button
       onClick={onClick}
-      className={`shrink-0 rounded-full px-4 py-2 text-sm ${
-        selected ? 'bg-blue-500 text-white' : 'bg-white/[0.06] text-light-300'
+      className={`shrink-0 rounded-full px-4 py-2 text-sm transition ${
+        selected ? 'bg-gold-sheen-soft text-dark-900 font-semibold' : 'border border-gold-500/10 bg-white/[0.04] text-light-300'
       }`}
     >
       {label}
@@ -242,14 +242,15 @@ function CategoryChip({ label, selected, onClick }) {
 }
 
 function ShopItemCard({ item, isPending, onPurchase }) {
-  const color = CATEGORY_COLORS[item.category] || '#3B82F6';
+  const color = CATEGORY_COLORS[item.category] || '#D4A94C';
   return (
-    <div className="rounded-2xl bg-white/[0.04] p-3.5">
+    <div className="gold-frame relative overflow-hidden rounded-2xl p-3.5">
+      <div className="pointer-events-none absolute -right-6 -top-6 h-16 w-16 rounded-full bg-gold-400/10 blur-xl" />
       <div
-        className="relative flex aspect-[1.3] items-center justify-center rounded-xl"
-        style={{ background: `linear-gradient(135deg, ${color}59, ${color}1F)` }}
+        className="relative flex aspect-[1.3] items-center justify-center overflow-hidden rounded-xl border border-white/5"
+        style={{ background: `linear-gradient(135deg, ${color}4D, ${color}14)` }}
       >
-        <span className="text-4xl" style={{ color }}>
+        <span className="text-4xl drop-shadow" style={{ color }}>
           🎨
         </span>
         {item.owned && (
@@ -272,8 +273,8 @@ function ShopItemCard({ item, isPending, onPurchase }) {
             onClick={onPurchase}
             className="flex w-full items-center justify-center gap-1.5 rounded-lg py-2 text-sm font-bold"
             style={{
-              backgroundColor: item.priceCoin != null ? 'rgba(250,204,21,0.18)' : 'rgba(59,130,246,0.18)',
-              color: item.priceCoin != null ? '#FACC15' : '#3B82F6',
+              backgroundColor: item.priceCoin != null ? 'rgba(212,169,76,0.18)' : 'rgba(192,67,90,0.18)',
+              color: item.priceCoin != null ? '#EBD08C' : '#E4849A',
             }}
           >
             <span>{item.priceCoin != null ? '🪙' : '💎'}</span>
@@ -287,7 +288,7 @@ function ShopItemCard({ item, isPending, onPurchase }) {
 
 function InventoryItemCard({ entry, isPending, onActivate }) {
   return (
-    <div className={`rounded-2xl p-3.5 ${entry.isActive ? 'bg-accentgreen-400/10' : 'bg-white/[0.04]'}`}>
+    <div className={`rounded-2xl p-3.5 ${entry.isActive ? 'border border-accentgreen-400/25 bg-accentgreen-400/10' : 'gold-frame'}`}>
       <div className="flex aspect-[1.3] items-center justify-center rounded-xl bg-white/5">
         <span className="text-4xl">🎨</span>
       </div>
@@ -301,7 +302,7 @@ function InventoryItemCard({ entry, isPending, onActivate }) {
             <Spinner size={18} />
           </div>
         ) : (
-          <button onClick={onActivate} className="w-full rounded-lg bg-blue-500/18 py-2 text-sm font-bold text-blue-400">
+          <button onClick={onActivate} className="w-full rounded-lg bg-gold-500/18 py-2 text-sm font-bold text-gold-300">
             فعال‌سازی
           </button>
         )}

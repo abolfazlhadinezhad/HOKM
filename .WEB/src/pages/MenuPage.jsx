@@ -82,26 +82,31 @@ export default function MenuPage() {
   }
 
   return (
-    <div className="relative min-h-full bg-gradient-to-b from-dark-900 to-dark-800 px-6 pb-8">
+    <div className="relative min-h-full px-6 pb-8">
       <div
-        className="pointer-events-none absolute left-1/2 top-10 h-64 w-64 -translate-x-1/2 rounded-full opacity-40 blur-3xl"
-        style={{ background: 'radial-gradient(circle, rgba(59,130,246,0.35), transparent 70%)' }}
+        className="pointer-events-none absolute left-1/2 top-0 h-72 w-72 -translate-x-1/2 rounded-full opacity-50 blur-3xl"
+        style={{ background: 'radial-gradient(circle, rgba(212,169,76,0.22), transparent 70%)' }}
       />
 
       <div className="relative mx-auto flex max-w-md flex-col items-center pt-7">
         {/* Brand header */}
-        <h1 className="bg-gradient-to-l from-blue-400 to-blue-600 bg-clip-text text-4xl font-black text-transparent">
+        <div className="flex items-center gap-2">
+          <span className="h-px w-8 bg-gradient-to-l from-transparent to-gold-500/60" />
+          <span className="text-gold-400/80">♦</span>
+          <span className="h-px w-8 bg-gradient-to-r from-transparent to-gold-500/60" />
+        </div>
+        <h1 className="text-gold-gradient mt-2 text-4xl font-black tracking-tight">
           حکم
         </h1>
         <div className="mt-2 flex gap-3 text-xl">
-          <span>♠️</span>
-          <span className="text-suitred">♥️</span>
-          <span className="text-suitred">♦️</span>
-          <span>♣️</span>
+          <span className="text-light-100">♠</span>
+          <span className="text-suitred">♥</span>
+          <span className="text-suitred">♦</span>
+          <span className="text-light-100">♣</span>
         </div>
 
         {/* User greeting card */}
-        <Card className="mt-6 w-full p-4">
+        <Card className="gold-frame mt-6 w-full p-4">
           {!user ? (
             <div className="flex justify-center py-2">
               <Spinner />
@@ -124,16 +129,16 @@ export default function MenuPage() {
         <button
           onClick={() => navigate('/matchmaking/RANKED')}
           disabled={isLoading}
-          className="mt-5 w-full overflow-hidden rounded-[18px] shadow-[0_10px_30px_-8px_rgba(205,127,50,0.5)] disabled:opacity-50"
+          className="mt-5 w-full overflow-hidden rounded-[18px] shadow-[0_10px_30px_-8px_rgba(212,169,76,0.45)] disabled:opacity-50"
         >
           <div
-            className="flex items-center gap-3.5 px-5 py-[18px]"
-            style={{ background: 'linear-gradient(90deg, #E0A339, #9C6A1E)' }}
+            className="flex items-center gap-3.5 border border-gold-300/40 px-5 py-[18px]"
+            style={{ background: 'linear-gradient(90deg, #E0B860, #8A631C)' }}
           >
             <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/20 text-xl">🎖️</div>
             <div className="text-right">
-              <div className="text-lg font-bold text-white">بازی رنک</div>
-              <div className="text-sm text-white/85">امتیاز و لیگ فصل جاریت رو بالا ببر</div>
+              <div className="text-lg font-bold text-dark-900">بازی رنک</div>
+              <div className="text-sm text-dark-800/80">امتیاز و لیگ فصل جاریت رو بالا ببر</div>
             </div>
           </div>
         </button>
@@ -142,16 +147,16 @@ export default function MenuPage() {
         <button
           onClick={() => navigate('/matchmaking/CASUAL')}
           disabled={isLoading}
-          className="mt-3 w-full overflow-hidden rounded-[18px] shadow-lg disabled:opacity-50"
+          className="mt-3 w-full overflow-hidden rounded-[18px] border border-white/10 shadow-lg disabled:opacity-50"
         >
           <div
             className="flex items-center gap-3.5 px-5 py-4"
-            style={{ background: 'linear-gradient(90deg, #2563EB, #1D4ED8)' }}
+            style={{ background: 'linear-gradient(90deg, #6B2837, #4E1D2A)' }}
           >
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/20 text-lg">👥</div>
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 text-lg">👥</div>
             <div className="text-right">
               <div className="font-bold text-white">بازی کژوال</div>
-              <div className="text-sm text-white/85">سریع با ۳ بازیکن دیگه - بدون تاثیر روی امتیاز</div>
+              <div className="text-sm text-white/70">سریع با ۳ بازیکن دیگه - بدون تاثیر روی امتیاز</div>
             </div>
           </div>
         </button>
@@ -162,8 +167,8 @@ export default function MenuPage() {
           disabled={isLoading}
           className="mt-3 w-full overflow-hidden rounded-[18px] shadow-lg disabled:opacity-50"
         >
-          <div className="flex items-center gap-3.5 bg-white/5 px-5 py-4">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 text-lg">➕</div>
+          <div className="gold-frame flex items-center gap-3.5 px-5 py-4">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gold-500/10 text-lg text-gold-300">➕</div>
             <div className="text-right">
               <div className="font-semibold text-light-100">ساخت اتاق خصوصی</div>
               <div className="text-sm text-light-300">یه میز جدید بساز و با کد دعوت دوستاتو بیار</div>
@@ -175,25 +180,25 @@ export default function MenuPage() {
         <button
           onClick={() => setShowBotDialog(true)}
           disabled={isLoading}
-          className="mt-3 w-full overflow-hidden rounded-[18px] shadow-[0_6px_20px_-6px_rgba(91,33,182,0.5)] disabled:opacity-50"
+          className="mt-3 w-full overflow-hidden rounded-[18px] border border-white/10 shadow-lg disabled:opacity-50"
         >
           <div
             className="flex items-center gap-3.5 px-5 py-4"
-            style={{ background: 'linear-gradient(90deg, #7C3AED, #5B21B6)' }}
+            style={{ background: 'linear-gradient(90deg, #3C1620, #2C1017)' }}
           >
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/15 text-lg">🤖</div>
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 text-lg">🤖</div>
             <div className="text-right">
               <div className="font-bold text-white">بازی سریع با ربات</div>
-              <div className="text-sm text-white/85">همین حالا در برابر ۳ ربات بازی کن</div>
+              <div className="text-sm text-white/70">همین حالا در برابر ۳ ربات بازی کن</div>
             </div>
           </div>
         </button>
 
         {/* Divider */}
         <div className="my-5 flex w-full items-center gap-3">
-          <div className="h-px flex-1 bg-white/10" />
+          <div className="h-px flex-1 bg-gold-500/20" />
           <span className="text-sm text-light-300">یا</span>
-          <div className="h-px flex-1 bg-white/10" />
+          <div className="h-px flex-1 bg-gold-500/20" />
         </div>
 
         {/* Join with invite code */}
@@ -204,7 +209,7 @@ export default function MenuPage() {
               value={inviteCode}
               onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
               placeholder="ABCDEF"
-              className="flex-1 rounded-xl border border-white/15 bg-transparent px-3.5 py-2.5 text-light-100 outline-none focus:border-blue-500"
+              className="flex-1 rounded-xl border border-white/15 bg-transparent px-3.5 py-2.5 text-light-100 outline-none focus:border-gold-500"
             />
             <button
               onClick={() => joinRoom(inviteCode)}
@@ -233,9 +238,9 @@ export default function MenuPage() {
                 setShowBotDialog(false);
                 createRoom('AI', opt.value);
               }}
-              className="flex items-center gap-3 rounded-2xl bg-white/5 px-4 py-3.5 text-right hover:bg-white/10"
+              className="flex items-center gap-3 rounded-2xl bg-white/5 px-4 py-3.5 text-right hover:bg-gold-500/10"
             >
-              <span className="text-lg text-purple-300">🤖</span>
+              <span className="text-lg text-gold-300">🤖</span>
               <div>
                 <div className="font-semibold text-light-100">{opt.label}</div>
                 <div className="text-sm text-light-300">{opt.desc}</div>
@@ -250,7 +255,7 @@ export default function MenuPage() {
 
       {/* Room invite dialog */}
       <Modal open={Boolean(pendingInvite)} onClose={() => !isJoiningInvite && setPendingInvite(null)}>
-        <div className="text-2xl text-blue-500">💬</div>
+        <div className="text-2xl text-gold-400">💬</div>
         <div className="mt-2 text-lg font-bold text-light-100">دعوت به بازی</div>
         <div className="mt-1 text-light-300">
           {pendingInvite?.fromDisplayName || 'یک دوست'} تو رو به یک اتاق دعوت کرد
