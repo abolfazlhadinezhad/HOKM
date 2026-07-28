@@ -90,6 +90,7 @@ describe('rank.service — فرمول‌های خالص (بدون دیتابیس
 describe('rank.service — عملیات دیتابیسی (prisma mock)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    rankService.invalidateActiveSeasonCache();
   });
 
   describe('getActiveSeason', () => {

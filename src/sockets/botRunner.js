@@ -132,14 +132,14 @@ async function runBotTurnLoop(io, roomId, broadcastFns) {
         room.game = engine.toJSON();
         room.game.startedAt = previousStartedAt;
         await saveRoom(room);
-        return { suit };
+        return { suit, room };
       });
 
       if (outcome.stop) return;
       if (outcome.skip) continue;
 
       broadcastFns.emitToRoom(roomId, 'game:hokm_chosen', { hokmSuit: outcome.suit });
-      broadcastFns.broadcastGameState(io, roomId);
+      broadcastFns.broadcastGameState(io, roomId, outcome.room);
 
       continue; // برو ببین بعد از این، نوبت کی هست (شاید بازم ربات باشه)
     }
@@ -204,7 +204,7 @@ async function runBotTurnLoop(io, roomId, broadcastFns) {
         });
       }
 
-      broadcastFns.broadcastGameState(io, roomId);
+      broadcastFns.broadcastGameState(io, roomId, room);
 
       if (result.matchOver) {
         // نکته‌ی مهم (باگ قبلی): اینجا قبلاً فقط game:match_over ساده (بدون
@@ -239,7 +239,7 @@ async function runBotTurnLoop(io, roomId, broadcastFns) {
           freshRoom.game.lastRevealSequence = revealSequence;
           freshRoom.game.startedAt = previousStartedAt;
           await saveRoom(freshRoom);
-          return { started: true, hakemSeat, revealSequence, roundNumber: freshEngine.roundNumber };
+          return { started: true, hakemSeat, revealSequence, roundNumber: freshEngine.roundNumber, room: freshRoom };
         });
 
         if (roundOutcome.stop) return;
@@ -250,7 +250,7 @@ async function runBotTurnLoop(io, roomId, broadcastFns) {
           revealSequence: roundOutcome.revealSequence,
           roundNumber: roundOutcome.roundNumber,
         });
-        broadcastFns.broadcastGameState(io, roomId);
+        broadcastFns.broadcastGameState(io, roomId, roundOutcome.room);
 
         continue; // شاید حاکم دور جدید هم ربات باشه
       }

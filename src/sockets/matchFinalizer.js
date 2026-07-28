@@ -76,59 +76,76 @@ async function finalizeMatchOver(io, roomId, finishedGameSnapshot, result) {
   });
   const effectiveRoom = finishedRoom || { game: finishedGameSnapshot, seats: [], mode: undefined };
 
-  // اگه بازی RANKED بوده، امتیاز ELO/لیگ بازیکنان انسانی رو به‌روزرسانی کن و
-  // نتیجه رو در دیتابیس ثبت کن. این باید قبل از emit باشه تا اگه کلاینت
-  // بلافاصله بعد از match_over درخواست رتبه‌ی جدید رو بزنه، آماده باشه.
-  let rankResults = null;
-  if (effectiveRoom.mode === 'RANKED') {
-    try {
-      const durationSeconds = effectiveRoom.game?.startedAt
-        ? Math.round((Date.now() - new Date(effectiveRoom.game.startedAt).getTime()) / 1000)
-        : undefined;
+  // این سه سرویس (رنک، پاداش سکه، امتیاز کلن) کاملاً مستقلن - هرکدوم روی
+  // جدول‌های کاملاً جدا (UserRank/GameResult، CurrencyWallet، ClanWeeklyScore)
+  // کار می‌کنن و هیچ‌کدوم خروجی اون یکی رو نمی‌خونه؛ هرکدوم هم از قبل catch
+  // مستقل خودشو داره (خطای یکی نباید مانع بقیه یا مانع emit پایانی بشه).
+  // نکته‌ی کارایی (باگ قبلی): قبلاً این سه تا کاملاً پشت‌سرهم await می‌شدن -
+  // یعنی هر match_over، مجموع تاخیر هر سه سرویس (که هرکدوم خودشون چند
+  // round-trip جدا به Postgres دارن) رو قبل از رسیدن game:match_over به
+  // بازیکنان کامل می‌کشید. چون این دقیقاً پایان *هر* بازی‌ایه که اجرا می‌شه،
+  // این یکی از پرتکرارترین و محسوس‌ترین نقاط تاخیر کل بک‌اند بود. با اجرای
+  // هم‌زمان (Promise.all)، کل این مرحله فقط به‌اندازه‌ی کندترین سرویس طول
+  // می‌کشه، نه مجموع سه‌تا.
+  const durationSeconds = effectiveRoom.game?.startedAt
+    ? Math.round((Date.now() - new Date(effectiveRoom.game.startedAt).getTime()) / 1000)
+    : undefined;
 
-      const applied = await rankService.applyRankedMatchResult({
+  const [rankOutcome, rewardOutcome, clanOutcome] = await Promise.all([
+    // اگه بازی RANKED بوده، امتیاز ELO/لیگ بازیکنان انسانی رو به‌روزرسانی کن و
+    // نتیجه رو در دیتابیس ثبت کن. این باید قبل از emit باشه تا اگه کلاینت
+    // بلافاصله بعد از match_over درخواست رتبه‌ی جدید رو بزنه، آماده باشه.
+    effectiveRoom.mode === 'RANKED'
+      ? rankService
+          .applyRankedMatchResult({
+            roomId,
+            seats: effectiveRoom.seats,
+            winningTeam: result.matchWinningTeam,
+            setsWon: result.setsWon,
+            durationSeconds,
+          })
+          .then((applied) => applied.playerResults)
+          .catch((err) => {
+            // خطای ثبت رتبه نباید مانع اطلاع بازیکنان از پایان بازی بشه - فقط
+            // لاگ می‌کنیم و game:match_over رو بدون rankChanges می‌فرستیم.
+            console.error(`[Rank] خطا در ثبت نتیجه‌ی رنک برای room ${roomId}:`, err);
+            return null;
+          })
+      : Promise.resolve(null),
+
+    // پاداش سکه به همه‌ی بازیکنان انسانی (برنده بیشتر، بازنده کمتر) - برای هر
+    // mode (CASUAL/RANKED/PRIVATE/AI)، نه فقط RANKED.
+    matchRewardService
+      .awardMatchRewards({
         roomId,
+        mode: effectiveRoom.mode,
         seats: effectiveRoom.seats,
         winningTeam: result.matchWinningTeam,
-        setsWon: result.setsWon,
-        durationSeconds,
-      });
-      rankResults = applied.playerResults;
-    } catch (err) {
-      // خطای ثبت رتبه نباید مانع اطلاع بازیکنان از پایان بازی بشه - فقط لاگ
-      // می‌کنیم و game:match_over رو بدون rankChanges می‌فرستیم.
-      console.error(`[Rank] خطا در ثبت نتیجه‌ی رنک برای room ${roomId}:`, err);
-    }
-  }
+      })
+      .catch((err) => {
+        console.error(`[MatchReward] خطا در واریز پاداش پایان بازی برای room ${roomId}:`, err);
+        return null;
+      }),
 
-  // پاداش سکه به همه‌ی بازیکنان انسانی (برنده بیشتر، بازنده کمتر) - برای هر
-  // mode (CASUAL/RANKED/PRIVATE/AI)، نه فقط RANKED.
-  let coinRewards = null;
-  try {
-    coinRewards = await matchRewardService.awardMatchRewards({
-      roomId,
-      mode: effectiveRoom.mode,
-      seats: effectiveRoom.seats,
-      winningTeam: result.matchWinningTeam,
-    });
-  } catch (err) {
-    console.error(`[MatchReward] خطا در واریز پاداش پایان بازی برای room ${roomId}:`, err);
-  }
+    // اگه بازیکن(های) تیم برنده عضو یک کلن باشن، به امتیاز هفتگی کلن‌شون اضافه
+    // می‌شه (نسخه‌ی ساده‌ی Clan Wars). این فقط برای پایان طبیعی بازی حساب
+    // می‌شه، نه برای بازی‌های رهاشده (handlePlayerAbsence) - چون باخت خودکار
+    // تیم مقابل به‌خاطر ترک بازیکن یک "برد" واقعی نیست.
+    clanWarService
+      .awardWinToClans({
+        seats: effectiveRoom.seats,
+        winningTeam: result.matchWinningTeam,
+        mode: effectiveRoom.mode,
+      })
+      .catch((err) => {
+        console.error(`[ClanWar] خطا در ثبت امتیاز هفتگی کلن برای room ${roomId}:`, err);
+        return null;
+      }),
+  ]);
 
-  // اگه بازیکن(های) تیم برنده عضو یک کلن باشن، به امتیاز هفتگی کلن‌شون اضافه
-  // می‌شه (نسخه‌ی ساده‌ی Clan Wars). این فقط برای پایان طبیعی بازی حساب
-  // می‌شه، نه برای بازی‌های رهاشده (handlePlayerAbsence) - چون باخت خودکار
-  // تیم مقابل به‌خاطر ترک بازیکن یک "برد" واقعی نیست.
-  let clanRewards = null;
-  try {
-    clanRewards = await clanWarService.awardWinToClans({
-      seats: effectiveRoom.seats,
-      winningTeam: result.matchWinningTeam,
-      mode: effectiveRoom.mode,
-    });
-  } catch (err) {
-    console.error(`[ClanWar] خطا در ثبت امتیاز هفتگی کلن برای room ${roomId}:`, err);
-  }
+  const rankResults = rankOutcome;
+  const coinRewards = rewardOutcome;
+  const clanRewards = clanOutcome;
 
   emitToRoom(io, roomId, 'game:match_over', {
     winningTeam: result.matchWinningTeam,

@@ -156,7 +156,7 @@ describe('botRunner', () => {
         'game:hokm_chosen',
         expect.objectContaining({ hokmSuit: expect.any(String) }),
       );
-      expect(broadcastFns.broadcastGameState).toHaveBeenCalledWith(fakeIo, room.id);
+      expect(broadcastFns.broadcastGameState).toHaveBeenCalledWith(fakeIo, room.id, room);
 
       // engine باید واقعاً وارد فاز PLAYING شده باشه (چون بعد از انتخاب حکم، دست کامل پخش می‌شه)
       const savedRoom = saveRoom.mock.calls[0][0];
@@ -226,7 +226,7 @@ describe('botRunner', () => {
         'game:card_played',
         expect.objectContaining({ seat: expect.any(Number), card: expect.any(Object) }),
       );
-      expect(broadcastFns.broadcastGameState).toHaveBeenCalledWith(fakeIo, room.id);
+      expect(broadcastFns.broadcastGameState).toHaveBeenCalledWith(fakeIo, room.id, room);
     });
 
     test('اگه نوبت جاری مال انسان باشه، کاری انجام نمی‌ده', async () => {

@@ -63,27 +63,49 @@ function calculateEloChange(teamRating, opponentRating, didWin) {
 // مدیریت فصل (Season)
 // ----------------------------------------------------------------------------
 
+// کش درون‌حافظه‌ای فصل فعال - نکته‌ی کارایی: getActiveSeason یک مسیر بسیار
+// پرتکراره (هر پیوستن به صف RANKED، هر ثبت نتیجه‌ی بازی رنک، هر لیدربرد) ولی
+// خودِ فصل فعال عملاً هیچ‌وقت عوض نمی‌شه مگر با rotateSeason (یک اکشن دستی/
+// cron که هر ~۹۰ روز یک‌بار اتفاق می‌افته). بدون کش، این یعنی یک کوئری کامل
+// Postgres برای دیتایی که ۹۹.۹۹٪ وقت‌ها هیچ فرقی با چند ثانیه پیش نداره. یک
+// TTL کوتاه (نه کش بی‌نهایت) عمداً انتخاب شده تا اگه چند instance جدا از این
+// سرویس روی چند process اجرا بشن و rotateSeason از یکی‌شون صدا زده بشه، بقیه
+// حداکثر بعد از همین TTL کوتاه با فصل جدید هماهنگ بشن - نه این‌که برای همیشه
+// عقب بمونن. invalidateActiveSeasonCache هم صراحتاً بعد از rotateSeason صدا
+// زده می‌شه تا instance ای که خودش rotate کرده حتی همون TTL کوتاه رو هم صبر نکنه.
+const ACTIVE_SEASON_CACHE_TTL_MS = 30 * 1000;
+let activeSeasonCache = { season: null, expiresAt: 0 };
+
+function invalidateActiveSeasonCache() {
+  activeSeasonCache = { season: null, expiresAt: 0 };
+}
+
 /**
  * فصل جاری (isActive=true) رو برمی‌گردونه. اگه هیچ فصل فعالی وجود نداشته
  * باشه (مثلاً اولین اجرای سرور)، یک فصل پیش‌فرض ۹۰ روزه می‌سازه.
  */
 async function getActiveSeason() {
+  if (activeSeasonCache.season && Date.now() < activeSeasonCache.expiresAt) {
+    return activeSeasonCache.season;
+  }
+
   let season = await prisma.season.findFirst({ where: { isActive: true } });
-  if (season) return season;
+  if (!season) {
+    const startDate = new Date();
+    const endDate = new Date(startDate);
+    endDate.setDate(endDate.getDate() + 90);
 
-  const startDate = new Date();
-  const endDate = new Date(startDate);
-  endDate.setDate(endDate.getDate() + 90);
+    season = await prisma.season.create({
+      data: {
+        name: `فصل ${await nextSeasonNumber()}`,
+        startDate,
+        endDate,
+        isActive: true,
+      },
+    });
+  }
 
-  season = await prisma.season.create({
-    data: {
-      name: `فصل ${await nextSeasonNumber()}`,
-      startDate,
-      endDate,
-      isActive: true,
-    },
-  });
-
+  activeSeasonCache = { season, expiresAt: Date.now() + ACTIVE_SEASON_CACHE_TTL_MS };
   return season;
 }
 
@@ -108,7 +130,7 @@ async function rotateSeason({ durationDays = 90 } = {}) {
   const endDate = new Date(startDate);
   endDate.setDate(endDate.getDate() + durationDays);
 
-  return prisma.$transaction(async (tx) => {
+  const newSeason = await prisma.$transaction(async (tx) => {
     if (current) {
       await tx.season.update({ where: { id: current.id }, data: { isActive: false } });
     }
@@ -123,6 +145,9 @@ async function rotateSeason({ durationDays = 90 } = {}) {
       },
     });
   });
+
+  invalidateActiveSeasonCache();
+  return newSeason;
 }
 
 /**
@@ -180,11 +205,10 @@ async function applyRankedMatchResult({ roomId, seats, winningTeam, setsWon, dur
   // میانگین امتیاز فعلی هر تیم (فقط از بین بازیکنان انسانی؛ اگه یک صندلی
   // ربات باشه از میانگین تیم خودش کنار گذاشته می‌شه چون ربات رتبه نداره -
   // در عمل بازی RANKED نباید اصلاً صندلی ربات داشته باشه).
-  const ranksBySeat = new Map();
-  for (const seat of humanSeats) {
-    const rank = await getOrCreateUserRank({ userId: seat.userId, seasonId: season.id });
-    ranksBySeat.set(seat.seat, rank);
-  }
+  const fetchedRanks = await Promise.all(
+    humanSeats.map((seat) => getOrCreateUserRank({ userId: seat.userId, seasonId: season.id })),
+  );
+  const ranksBySeat = new Map(humanSeats.map((seat, index) => [seat.seat, fetchedRanks[index]]));
 
   const teamAvgElo = { 0: 0, 1: 0 };
   for (const team of [0, 1]) {
@@ -215,8 +239,6 @@ async function applyRankedMatchResult({ roomId, seats, winningTeam, setsWon, dur
     },
   });
 
-  const playerResults = [];
-
   const gameResult = await prisma.gameResult.create({
     data: {
       gameSessionId: gameSession.id,
@@ -227,7 +249,7 @@ async function applyRankedMatchResult({ roomId, seats, winningTeam, setsWon, dur
     },
   });
 
-  for (const seat of humanSeats) {
+  const playerResults = await Promise.all(humanSeats.map(async (seat) => {
     const team = seat.seat % 2;
     const didWin = team === winningTeam;
     const rank = ranksBySeat.get(seat.seat);
@@ -237,28 +259,29 @@ async function applyRankedMatchResult({ roomId, seats, winningTeam, setsWon, dur
     const newElo = Math.max(0, rank.eloScore + eloChange);
     const newTier = tierForElo(newElo);
 
-    const updatedRank = await prisma.userRank.update({
-      where: { id: rank.id },
-      data: {
-        eloScore: newElo,
-        tier: newTier,
-        gamesPlayed: { increment: 1 },
-        gamesWon: { increment: didWin ? 1 : 0 },
-      },
-    });
+    const [updatedRank] = await Promise.all([
+      prisma.userRank.update({
+        where: { id: rank.id },
+        data: {
+          eloScore: newElo,
+          tier: newTier,
+          gamesPlayed: { increment: 1 },
+          gamesWon: { increment: didWin ? 1 : 0 },
+        },
+      }),
+      prisma.gameResultPlayer.create({
+        data: {
+          gameResultId: gameResult.id,
+          userId: seat.userId,
+          team,
+          isWinner: didWin,
+          scoreEarned: didWin ? 1 : 0,
+          eloChange,
+        },
+      }),
+    ]);
 
-    await prisma.gameResultPlayer.create({
-      data: {
-        gameResultId: gameResult.id,
-        userId: seat.userId,
-        team,
-        isWinner: didWin,
-        scoreEarned: didWin ? 1 : 0,
-        eloChange,
-      },
-    });
-
-    playerResults.push({
+    return {
       userId: seat.userId,
       seat: seat.seat,
       team,
@@ -270,8 +293,8 @@ async function applyRankedMatchResult({ roomId, seats, winningTeam, setsWon, dur
       tierAfter: newTier,
       gamesPlayed: updatedRank.gamesPlayed,
       gamesWon: updatedRank.gamesWon,
-    });
-  }
+    };
+  }));
 
   return { seasonId: season.id, gameSessionId: gameSession.id, playerResults };
 }
@@ -406,6 +429,7 @@ module.exports = {
   expectedScore,
   calculateEloChange,
   getActiveSeason,
+  invalidateActiveSeasonCache,
   rotateSeason,
   getOrCreateUserRank,
   applyRankedMatchResult,

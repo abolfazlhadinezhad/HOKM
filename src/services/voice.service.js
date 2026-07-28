@@ -173,6 +173,17 @@ function destroyVoiceRoom(roomId) {
   voiceRooms.delete(roomId);
 }
 
+/**
+ * اتحاد roomId های ردیابی‌شده در هر دو Map (voiceRooms و voiceWindows) - برای
+ * sweep دوره‌ای که room های حذف‌شده‌ی یتیم رو پیدا می‌کنه (نگاه کن به
+ * sockets/index.js). خودِ این تابع Redis رو چک نمی‌کنه؛ فقط لیست کاندیدها رو
+ * می‌ده.
+ */
+function listTrackedRoomIds() {
+  const ids = new Set([...voiceRooms.keys(), ...voiceWindows.keys()]);
+  return Array.from(ids);
+}
+
 function isInVoice({ roomId, userId }) {
   const participants = voiceRooms.get(roomId);
   return Boolean(participants && participants.has(userId));
@@ -244,6 +255,7 @@ module.exports = {
   leaveVoice,
   clearVoiceRoom,
   destroyVoiceRoom,
+  listTrackedRoomIds,
   isInVoice,
   setMuted,
   setSpeaking,

@@ -105,6 +105,10 @@ async function deleteRoom(roomId, inviteCode) {
   if (inviteCode) {
     multi.del(roomCodeIndexKey(inviteCode));
   }
+  // چت داخل‌بازی (ephemeral، نگاه کن به chat.service.js) هم همینجا پاک می‌شه -
+  // قبلاً فقط به TTL شش‌ساعته‌ی خودش متکی بود، درحالی‌که وقتی خودِ room از
+  // بین می‌ره دیگه هیچ دلیلی نداره این کلید تا ۶ ساعت دیگه اشغال Redis بمونه.
+  multi.del(`hokm:room:${roomId}:chat`);
   await multi.exec();
 }
 

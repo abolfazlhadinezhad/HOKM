@@ -39,17 +39,19 @@ function rewardAmountFor(mode, didWin) {
  * @returns {Promise<Array<{userId:string, seat:number, coinAwarded:number}>>}
  */
 async function awardMatchRewards({ roomId, mode, seats, winningTeam, abandonedSeat }) {
-  const humanSeats = seats.filter((s) => s.userId && !s.isBot);
-  const results = [];
+  const humanSeats = seats.filter((s) => s.userId && !s.isBot && s.seat !== abandonedSeat);
 
-  for (const seat of humanSeats) {
-    if (seat.seat === abandonedSeat) continue; // بازیکنی که بازی رو رها کرده پاداش نمی‌گیره
+  // نکته‌ی کارایی (باگ قبلی): این پاداش‌ها قبلاً یکی‌یکی (پشت‌سرهم) واریز
+  // می‌شدن - هر بازیکن باید منتظر می‌موند تا نفر قبلیش کامل واریز بشه، درحالی
+  // که هرکدوم روی کیف‌پول یک کاربر متفاوت کار می‌کنه (walletService.credit
+  // خودش per-user اتمیکه، بدون تداخل بین ردیف‌های مختلف). موازی‌سازی این رو
+  // برای یک بازی ۴نفره از ۴ round-trip پشت‌سرهم به ۱ batch هم‌زمان می‌رسونه.
+  const settled = await Promise.allSettled(
+    humanSeats.map(async (seat) => {
+      const team = seat.seat % 2;
+      const didWin = team === winningTeam;
+      const coinAmount = rewardAmountFor(mode, didWin);
 
-    const team = seat.seat % 2;
-    const didWin = team === winningTeam;
-    const coinAmount = rewardAmountFor(mode, didWin);
-
-    try {
       const { wallet } = await walletService.credit({
         userId: seat.userId,
         currencyType: 'COIN',
@@ -57,13 +59,22 @@ async function awardMatchRewards({ roomId, mode, seats, winningTeam, abandonedSe
         type: 'EARN_MATCH_REWARD',
         metadata: { roomId, mode, didWin },
       });
-      results.push({ userId: seat.userId, seat: seat.seat, coinAwarded: coinAmount, coinBalance: wallet.coinBalance });
-    } catch (err) {
+
+      return { userId: seat.userId, seat: seat.seat, coinAwarded: coinAmount, coinBalance: wallet.coinBalance };
+    }),
+  );
+
+  const results = [];
+  settled.forEach((outcome, index) => {
+    if (outcome.status === 'fulfilled') {
+      results.push(outcome.value);
+    } else {
       // خطای واریز پاداش نباید مانع اطلاع‌رسانی پایان بازی به بقیه بشه -
-      // فقط لاگ می‌کنیم و برای این بازیکن نتیجه‌ای ثبت نمی‌کنیم.
-      console.error(`[MatchReward] خطا در واریز پاداش به کاربر ${seat.userId} (room ${roomId}):`, err);
+      // فقط لاگ می‌کنیم و برای این بازیکن نتیجه‌ای ثبت نمی‌کنیم (همون رفتار قبلی).
+      const seat = humanSeats[index];
+      console.error(`[MatchReward] خطا در واریز پاداش به کاربر ${seat.userId} (room ${roomId}):`, outcome.reason);
     }
-  }
+  });
 
   return results;
 }

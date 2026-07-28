@@ -138,6 +138,21 @@ async function getClanDetails({ clanId }) {
  * کلن فعلی یک کاربر رو برمی‌گردونه (یا null اگه عضو هیچ کلنی نیست) - برای
  * نوار پروفایل/منو که باید بدونه دکمه‌ی "کلن من" رو نشون بده یا "پیوستن به کلن".
  */
+/**
+ * فقط لیست userId های اعضای یک کلن رو برمی‌گردونه - بدون join به User/Profile.
+ * برای مسیرهای پرتکراری مثل broadcast چت کلن (emitToClanMembers در
+ * socketHandler.js) که فقط برای مسیریابی سوکت به userId نیاز دارن، نه به
+ * username/avatar/displayName هر عضو - استفاده از getClanDetails اونجا یک
+ * کوئری چندین برابر سنگین‌تر از چیزی بود که واقعاً لازم بود.
+ */
+async function getClanMemberIds({ clanId }) {
+  const members = await prisma.clanMember.findMany({
+    where: { clanId },
+    select: { userId: true },
+  });
+  return members.map((m) => m.userId);
+}
+
 async function getMyClan({ userId }) {
   const membership = await prisma.clanMember.findUnique({
     where: { userId },
@@ -273,6 +288,7 @@ module.exports = {
   createClan,
   searchClans,
   getClanDetails,
+  getClanMemberIds,
   getMyClan,
   joinClan,
   leaveClan,

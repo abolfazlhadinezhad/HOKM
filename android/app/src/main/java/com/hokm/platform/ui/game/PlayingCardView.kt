@@ -28,6 +28,21 @@ import com.hokm.platform.domain.Suit
 import com.hokm.platform.ui.theme.SuitBlack
 import com.hokm.platform.ui.theme.SuitRed
 
+// این دو gradient برای همه‌ی کارت‌ها مشترک و ثابتن (به هیچ پارامتری وابسته نیستن)، پس
+// به‌جای ساختن یک Brush.linearGradient تازه در هر recomposition (که با انیمیشن‌های
+// graphicsLayer/animateFloatAsState روی TrickArea و PlayerHandArc خیلی زیاد اتفاق می‌افته -
+// هر کارت دست/میز هر فریم)، فقط یک‌بار در سطح فایل ساخته می‌شن.
+private val FACE_DOWN_GRADIENT = Brush.linearGradient(
+    colors = listOf(Color(0xFF1D4ED8), Color(0xFF1E3A8A)),
+    start = Offset(0f, 0f),
+    end = Offset(200f, 200f),
+)
+private val FACE_UP_GRADIENT = Brush.linearGradient(
+    colors = listOf(Color(0xFFFFFFFF), Color(0xFFF1F1F4)),
+    start = Offset(0f, 0f),
+    end = Offset(160f, 220f),
+)
+
 /**
  * یک کارت بازی با جلوه‌ی شبه‌سه‌بعدی: سایه‌ی نرم زیرش، gradient نوری از بالا-چپ
  * (انگار نور از بالای میز می‌تابه)، و یک لبه‌ی ظریف که حس ضخامت فیزیکی کارت رو می‌ده.
@@ -72,22 +87,7 @@ fun PlayingCardView(
                 spotColor = Color.Black.copy(alpha = 0.6f),
             )
             .clip(RoundedCornerShape(8.dp))
-            .background(
-                if (faceDown) {
-                    Brush.linearGradient(
-                        colors = listOf(Color(0xFF1D4ED8), Color(0xFF1E3A8A)),
-                        start = Offset(0f, 0f),
-                        end = Offset(200f, 200f),
-                    )
-                } else {
-                    // gradient نوری ملایم - انگار نور از بالا-چپ می‌تابه روی سطح کارت
-                    Brush.linearGradient(
-                        colors = listOf(Color(0xFFFFFFFF), Color(0xFFF1F1F4)),
-                        start = Offset(0f, 0f),
-                        end = Offset(160f, 220f),
-                    )
-                }
-            )
+            .background(if (faceDown) FACE_DOWN_GRADIENT else FACE_UP_GRADIENT)
             .border(
                 width = if (enabled && !faceDown) 1.5.dp else 1.dp,
                 color = when {

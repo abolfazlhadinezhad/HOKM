@@ -91,7 +91,7 @@ async function handlePlayerAbsence(io, roomId, seat) {
       // رو تا ابد روی سرور اجرا نگه داریم.
       await deleteRoomAndStopBots(io, roomId, updatedRoom.inviteCode);
     } else {
-      broadcastRoomState(io, roomId);
+      broadcastRoomState(io, roomId, updatedRoom);
       triggerBots(io, roomId);
     }
     return;
@@ -116,38 +116,45 @@ async function handlePlayerAbsence(io, roomId, seat) {
     // مهم‌تر از دقتِ امتیاز نیمه‌کاره، ثبت درست برد/باخت و ELO است.
   }
 
-  let rankResults = null;
-  try {
-    const durationSeconds = finishedRoom.game?.startedAt
-      ? Math.round((Date.now() - new Date(finishedRoom.game.startedAt).getTime()) / 1000)
-      : undefined;
+  // نکته‌ی کارایی: همون فیکس matchFinalizer.js - رنک و پاداش سکه مستقلن،
+  // پس هم‌زمان اجرا می‌شن نه پشت‌سرهم (نگاه کن به توضیح مشابه اونجا).
+  const durationSeconds = finishedRoom.game?.startedAt
+    ? Math.round((Date.now() - new Date(finishedRoom.game.startedAt).getTime()) / 1000)
+    : undefined;
 
-    const applied = await rankService.applyRankedMatchResult({
-      roomId,
-      seats: finishedRoom.seats,
-      winningTeam,
-      setsWon,
-      durationSeconds,
-    });
-    rankResults = applied.playerResults;
-  } catch (err) {
-    console.error(`[Rank] خطا در ثبت نتیجه‌ی رنک برای room رها‌شده ${roomId}:`, err);
-  }
+  const [rankOutcome, rewardOutcome] = await Promise.all([
+    rankService
+      .applyRankedMatchResult({
+        roomId,
+        seats: finishedRoom.seats,
+        winningTeam,
+        setsWon,
+        durationSeconds,
+      })
+      .then((applied) => applied.playerResults)
+      .catch((err) => {
+        console.error(`[Rank] خطا در ثبت نتیجه‌ی رنک برای room رها‌شده ${roomId}:`, err);
+        return null;
+      }),
 
-  // پاداش سکه به بازیکن(های) انسانی که تا آخر موندن - بازیکنی که رها کرده
-  // (abandonedSeat) از پاداش مستثناست.
-  let coinRewards = null;
-  try {
-    coinRewards = await matchRewardService.awardMatchRewards({
-      roomId,
-      mode: finishedRoom.mode,
-      seats: finishedRoom.seats,
-      winningTeam,
-      abandonedSeat: seat,
-    });
-  } catch (err) {
-    console.error(`[MatchReward] خطا در واریز پاداش برای room رها‌شده ${roomId}:`, err);
-  }
+    // پاداش سکه به بازیکن(های) انسانی که تا آخر موندن - بازیکنی که رها کرده
+    // (abandonedSeat) از پاداش مستثناست.
+    matchRewardService
+      .awardMatchRewards({
+        roomId,
+        mode: finishedRoom.mode,
+        seats: finishedRoom.seats,
+        winningTeam,
+        abandonedSeat: seat,
+      })
+      .catch((err) => {
+        console.error(`[MatchReward] خطا در واریز پاداش برای room رها‌شده ${roomId}:`, err);
+        return null;
+      }),
+  ]);
+
+  const rankResults = rankOutcome;
+  const coinRewards = rewardOutcome;
 
   const sockets = roomManager.getRoomSockets(roomId);
   for (const sid of sockets) {
@@ -171,8 +178,8 @@ async function handlePlayerAbsence(io, roomId, seat) {
  */
 function makeBroadcastFns(io) {
   return {
-    broadcastGameState: (ioArg, roomId) => broadcastGameState(ioArg, roomId),
-    broadcastRoomState: (ioArg, roomId) => broadcastRoomState(ioArg, roomId),
+    broadcastGameState: (ioArg, roomId, preloadedRoom) => broadcastGameState(ioArg, roomId, preloadedRoom),
+    broadcastRoomState: (ioArg, roomId, preloadedRoom) => broadcastRoomState(ioArg, roomId, preloadedRoom),
     emitToRoom: (roomId, event, payload) => {
       const sockets = roomManager.getRoomSockets(roomId);
       for (const sid of sockets) {
@@ -222,10 +229,19 @@ async function deleteRoomAndStopBots(io, roomId, inviteCode) {
 }
 
 /**
- * Broadcast room state to all sockets in the room
+ * Broadcast room state to all sockets in the room.
+ *
+ * نکته‌ی کارایی: تقریباً همه‌ی call site ها همین چند خط بالاتر room رو از
+ * withRoomLock/roomService گرفتن (تازه ذخیره‌شده، همین الان تو حافظه‌ست) -
+ * قبلاً این تابع بدون توجه به اون، دوباره خودش یک GET+JSON.parse کامل از
+ * Redis می‌زد (یک round-trip کاملاً اضافه، که هر چی state بازی طول match
+ * بزرگ‌تر می‌شه سنگین‌تر هم می‌شه). preloadedRoom اختیاریه: اگه caller از
+ * قبل room تازه رو داره، پاسش می‌ده و این تابع دیگه به Redis سر نمی‌زنه؛
+ * اگه نده (مثلاً جایی که واقعاً room در دسترس نیست)، رفتار قبلی (fetch خودش) ادامه پیدا می‌کنه.
  */
-function broadcastRoomState(io, roomId) {
-  getRoom(roomId).then((room) => {
+function broadcastRoomState(io, roomId, preloadedRoom) {
+  const roomPromise = preloadedRoom ? Promise.resolve(preloadedRoom) : getRoom(roomId);
+  roomPromise.then((room) => {
     if (!room) return;
     const sockets = roomManager.getRoomSockets(roomId);
     for (const sid of sockets) {
@@ -240,10 +256,15 @@ function broadcastRoomState(io, roomId) {
 }
 
 /**
- * Broadcast individual game state to each player (private hands)
+ * Broadcast individual game state to each player (private hands).
+ * همون بهینه‌سازی broadcastRoomState بالا - preloadedRoom اختیاریه تا از یک
+ * GET+JSON.parse اضافه‌ی Redis (که این یکی حتی سنگین‌تره چون شامل بازسازی
+ * کامل HokmMatchEngine از روی JSON هم می‌شه) صرف‌نظر بشه وقتی room از قبل
+ * تو دست caller هست.
  */
-function broadcastGameState(io, roomId) {
-  getRoom(roomId).then((room) => {
+function broadcastGameState(io, roomId, preloadedRoom) {
+  const roomPromise = preloadedRoom ? Promise.resolve(preloadedRoom) : getRoom(roomId);
+  roomPromise.then((room) => {
     if (!room || !room.game) return;
     const engine = HokmMatchEngine.fromJSON(room.game);
     const sockets = roomManager.getRoomSockets(roomId);
@@ -308,11 +329,11 @@ function emitToUser(io, targetUserId, event, payload) {
  * created_at واقعی سرور هماهنگ بمونه - تصمیم عمداً این‌طوریه.
  */
 async function emitToClanMembers(io, clanId, event, payload) {
-  const members = await clanService.getClanDetails({ clanId }).catch(() => null);
-  if (!members) return;
+  const memberIds = await clanService.getClanMemberIds({ clanId }).catch(() => null);
+  if (!memberIds) return;
 
-  for (const member of members.members) {
-    emitToUser(io, member.userId, event, payload);
+  for (const userId of memberIds) {
+    emitToUser(io, userId, event, payload);
   }
 }
 
@@ -433,13 +454,13 @@ async function notifyMatchFormed(io, room, userIds) {
   // matchmaking هیچ «میزبان» مشخصی نیست و بازیکن‌ها انتظار دارن بلافاصله
   // بعد از پیدا شدن match بازی شروع بشه (مثل حالت AI که همین رفتار رو داره).
   try {
-    const { hakemSeat, revealSequence } = await roomService.startGame({ roomId: room.id });
+    const { room: startedRoom, hakemSeat, revealSequence } = await roomService.startGame({ roomId: room.id });
     const sockets = roomManager.getRoomSockets(room.id);
     for (const sid of sockets) {
       const sio = io.sockets.sockets.get(sid);
       if (sio) sio.emit('game:started', { hakemSeat, revealSequence });
     }
-    broadcastGameState(io, room.id);
+    broadcastGameState(io, room.id, startedRoom);
     triggerBots(io, room.id);
   } catch (err) {
     console.error(`[Matchmaking] خطا در شروع خودکار بازی برای room ${room.id}:`, err);
@@ -601,7 +622,7 @@ function handleSocket(socket, io) {
       roomManager.trackSession(socket.id, room.id, seat.seat, userId);
       socket.join(room.id);
 
-      broadcastRoomState(io, room.id);
+      broadcastRoomState(io, room.id, room);
 
       if (typeof callback === 'function') callback({ roomId: room.id });
     } catch (err) {
@@ -641,11 +662,21 @@ function handleSocket(socket, io) {
 
         await handlePlayerAbsence(io, roomId, seat);
       } else {
-        await roomService.leaveRoom({ roomId, userId });
+        const updatedRoom = await roomService.leaveRoom({ roomId, userId });
         roomManager.removeSession(socket.id);
         socket.leave(roomId);
 
-        broadcastRoomState(io, roomId);
+        if (!updatedRoom) {
+          // room کاملاً حذف شد (آخرین نفر قبل از شروع بازی خارج شد) - نکته‌ی
+          // مهم (باگ قبلی): این مسیر حذف room هیچ‌وقت voiceService رو خبر
+          // نمی‌کرد (برخلاف deleteRoomAndStopBots که این کار رو می‌کنه)، در
+          // نتیجه یک رکورد یتیم برای همیشه تو voiceWindows/voiceRooms
+          // (Map های درون‌حافظه‌ای) باقی می‌موند - یک نشتی حافظه‌ی واقعی که با
+          // هر lobby ای که خالی می‌شد بزرگ‌تر می‌شد.
+          voiceService.destroyVoiceRoom(roomId);
+        } else {
+          broadcastRoomState(io, roomId, updatedRoom);
+        }
       }
 
       if (typeof callback === 'function') callback({ ok: true });
@@ -684,7 +715,7 @@ function handleSocket(socket, io) {
 
       const room = await roomService.addBotToSeat({ roomId, seat, difficulty: data?.difficulty });
 
-      broadcastRoomState(io, roomId);
+      broadcastRoomState(io, roomId, room);
 
       if (typeof callback === 'function') callback({ roomId: room.id });
     } catch (err) {
@@ -1157,7 +1188,7 @@ function handleSocket(socket, io) {
       }
 
       // Broadcast individual game states (each player sees only their hand)
-      broadcastGameState(io, roomId);
+      broadcastGameState(io, roomId, room);
 
       // اگه حاکم یا نفر بعدی ربات باشه، نوبتش رو خودکار اجرا کن
       triggerBots(io, roomId);
@@ -1221,7 +1252,7 @@ function handleSocket(socket, io) {
         }
       }
 
-      broadcastGameState(io, roomId);
+      broadcastGameState(io, roomId, room);
 
       // نوبت بعد از انتخاب حکم ممکنه مال یک ربات باشه
       triggerBots(io, roomId);
@@ -1322,7 +1353,7 @@ function handleSocket(socket, io) {
       }
 
       // Broadcast updated game state to each player (میز خالی‌شده / دست بعدی)
-      broadcastGameState(io, roomId);
+      broadcastGameState(io, roomId, room);
 
       if (result.matchOver) {
         // نهایی‌سازی مشترک (رنک/پاداش سکه/امتیاز کلن/ویس پایان بازی) - همون
@@ -1361,7 +1392,7 @@ function handleSocket(socket, io) {
           freshRoom.game.startedAt = previousStartedAt; // زمان شروع کل match حفظ می‌شه (نه شروع دور)
           await saveRoom(freshRoom);
 
-          return { started: true, hakemSeat, revealSequence, roundNumber: freshEngine.roundNumber };
+          return { started: true, hakemSeat, revealSequence, roundNumber: freshEngine.roundNumber, room: freshRoom };
         });
 
         if (outcome.stop) return;
@@ -1375,7 +1406,7 @@ function handleSocket(socket, io) {
           revealSequence: outcome.revealSequence,
           roundNumber: outcome.roundNumber,
         });
-        broadcastGameState(io, roomId);
+        broadcastGameState(io, roomId, outcome.room);
 
         triggerBots(io, roomId);
         return;
@@ -1449,7 +1480,7 @@ function handleSocket(socket, io) {
       }
 
       // Notify others
-      broadcastRoomState(io, roomId);
+      broadcastRoomState(io, roomId, room);
     } catch (err) {
       emitError(socket, err.message, 'RECONNECT_FAILED');
     }
@@ -1474,31 +1505,42 @@ function handleSocket(socket, io) {
       const { roomId, seat } = session;
       console.log(`[Socket] Player ${userId} disconnected from room ${roomId} (${reason})`);
       handleVoiceLeave(io, roomId, userId);
-      broadcastRoomState(io, roomId);
 
-      // اگه بازی در حال اجراست، یک تایمر ۶۰ ثانیه‌ای برای بازگشت بازیکن شروع کن؛
-      // اگه برنگشت (room:reconnect صدا زده نشد)، بسته به mode روم یا صندلی‌اش
-      // با ربات پر می‌شه (CASUAL/AI/PRIVATE) یا بازی فوری با باخت تیمش تموم
-      // می‌شه (RANKED) - جزئیات در handlePlayerAbsence.
-      getRoom(roomId).then((room) => {
-        if (!room || room.status !== 'IN_PROGRESS') return;
+      // یک getRoom مشترک برای هر دو مصرف زیر (broadcast + چک IN_PROGRESS برای
+      // تایمر reconnect) - قبلاً این دو تا جدا-جدا room رو از Redis می‌خوندن
+      // (یکی خودِ broadcastRoomState داخلی، یکی این‌جا صریح)، درحالی‌که هیچ
+      // نوشتنی بین‌شون نبود که نیاز به دو تا خواندن مجزا داشته باشه.
+      getRoom(roomId)
+        .then((room) => {
+          broadcastRoomState(io, roomId, room);
 
-        clearDisconnectTimer(roomId, seat);
-        const key = disconnectTimerKey(roomId, seat);
-        const handle = setTimeout(async () => {
-          disconnectTimers.delete(key);
-          try {
-            // اگه بازیکن در همین فاصله از یک socket دیگه وصل شده باشه، دیگه کاری لازم نیست
-            if (roomManager.isUserInRoom(userId, roomId)) return;
+          // اگه بازی در حال اجراست، یک تایمر ۶۰ ثانیه‌ای برای بازگشت بازیکن شروع کن؛
+          // اگه برنگشت (room:reconnect صدا زده نشد)، بسته به mode روم یا صندلی‌اش
+          // با ربات پر می‌شه (CASUAL/AI/PRIVATE) یا بازی فوری با باخت تیمش تموم
+          // می‌شه (RANKED) - جزئیات در handlePlayerAbsence.
+          if (!room || room.status !== 'IN_PROGRESS') return;
 
-            await handlePlayerAbsence(io, roomId, seat);
-          } catch (err) {
-            console.error(`[Socket] خطا در پردازش غیبت بازیکن (room ${roomId}, seat ${seat}):`, err);
-          }
-        }, RECONNECT_TIMEOUT_MS);
+          clearDisconnectTimer(roomId, seat);
+          const key = disconnectTimerKey(roomId, seat);
+          const handle = setTimeout(async () => {
+            disconnectTimers.delete(key);
+            try {
+              // اگه بازیکن در همین فاصله از یک socket دیگه وصل شده باشه، دیگه کاری لازم نیست
+              if (roomManager.isUserInRoom(userId, roomId)) return;
 
-        disconnectTimers.set(key, handle);
-      });
+              await handlePlayerAbsence(io, roomId, seat);
+            } catch (err) {
+              console.error(`[Socket] خطا در پردازش غیبت بازیکن (room ${roomId}, seat ${seat}):`, err);
+            }
+          }, RECONNECT_TIMEOUT_MS);
+
+          disconnectTimers.set(key, handle);
+        })
+        .catch((err) => {
+          // نکته: قبلاً این promise chain اصلاً catch نداشت - یک خطای Redis
+          // دقیقاً همینجا می‌تونست به یک unhandled promise rejection بی‌صدا تبدیل بشه.
+          console.error(`[Socket] خطا در خواندن room بعد از قطع اتصال (room ${roomId}):`, err);
+        });
     } else {
       console.log(`[Socket] User disconnected: ${username} (${reason})`);
     }

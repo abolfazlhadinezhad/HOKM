@@ -27,7 +27,20 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // فاز ۱۴ - قبلاً false بود یعنی هیچ R8 shrink/obfuscate/optimize روی
+            // بیلد release اجرا نمی‌شد: کلاس‌های استفاده‌نشده (از جمله کل
+            // androidx.material.icons.extended که خیلی حجیمه) کامل داخل APK
+            // می‌موندن و زمان بارگذاری کلاس‌ها در startup هم بیشتر می‌شد.
+            // isShrinkResources هم نیاز به minifyEnabled=true داره و منابع
+            // استفاده‌نشده (drawable/values) رو حذف می‌کنه.
+            // قبل از فعال‌کردن این، قوانین keep لازم (Gson model ها بدون
+            // @SerializedName، امضای generic Retrofit، Socket.IO) به
+            // proguard-rules.pro اضافه شد - حتماً بعد از این تغییر یک بیلد
+            // release کامل + تست‌های اصلی (لاگین، ساخت room، یک match کامل،
+            // کیف‌پول) اجرا بشه چون شکست خوردن این‌ها silent می‌تونه باشه
+            // (فیلد null برمی‌گرده، نه کرش).
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
