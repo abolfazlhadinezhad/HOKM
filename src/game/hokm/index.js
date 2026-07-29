@@ -10,6 +10,7 @@ const turnOrder = require('./turnOrder');
 const { HokmRoundEngine, PHASES, GameStateError } = require('./gameEngine');
 const { HokmMatchEngine, MATCH_PHASES, SETS_TO_WIN_MATCH } = require('./matchEngine');
 const bot = require('./bot');
+const tutorial = require('./tutorial');
 
 module.exports = {
   ...constants,
@@ -26,4 +27,5 @@ module.exports = {
   MATCH_PHASES,
   SETS_TO_WIN_MATCH,
   bot,
+  tutorial,
 };

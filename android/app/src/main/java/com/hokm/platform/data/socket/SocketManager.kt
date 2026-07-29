@@ -23,6 +23,7 @@ import com.hokm.platform.domain.VoiceSignalPayload
 import com.hokm.platform.domain.VoiceWindowOpenEvent
 import com.hokm.platform.domain.VoiceWindowReason
 import com.hokm.platform.domain.toGameState
+import com.hokm.platform.domain.toTutorialGameState
 import com.hokm.platform.util.TokenManager
 import io.socket.client.Ack
 import io.socket.client.IO
@@ -40,6 +41,18 @@ import org.json.JSONObject
 import java.net.URI
 
 data class TrickResultEvent(val winningSeat: Int)
+
+/**
+ * خروجی tutorial:card_played (فاز ۱۵). trickJustCompleted فقط وقتی
+ * trickComplete=true پره؛ teachKey بیشتر برای دیباگ/لاگ داخلیه و لازم نیست
+ * توی UI نمایش داده بشه (پیام واقعی همیشه از tutorial.message میاد).
+ */
+data class TutorialCardPlayedEvent(
+    val seat: Int,
+    val card: com.hokm.platform.domain.Card,
+    val trickComplete: Boolean,
+    val trickWinningSeat: Int? = null,
+)
 
 /**
  * یک پیام خام DIRECT یا CLAN که تازه از سوکت رسیده (chat:direct_message /
@@ -98,6 +111,18 @@ class SocketManager(private val tokenManager: TokenManager) {
     // Game state
     private val _gameState = MutableStateFlow<GameState?>(null)
     val gameState: StateFlow<GameState?> = _gameState.asStateFlow()
+
+    // فاز ۱۵ - آموزش داخل‌برنامه‌ای. یک session جدا و in-memory (نه room واقعی)،
+    // پس یک StateFlow کاملاً مستقل از gameState بالا - با disconnect/room واقعی
+    // هیچ تداخلی نداره.
+    private val _tutorialState = MutableStateFlow<com.hokm.platform.domain.TutorialGameState?>(null)
+    val tutorialState: StateFlow<com.hokm.platform.domain.TutorialGameState?> = _tutorialState.asStateFlow()
+
+    // کارت زده‌شده در آموزش (چه کاربر چه ربات) - برای انیمیشن + تشخیص پایان دست،
+    // معادل GAME_CARD_PLAYED/GAME_TRICK_RESULT بازی واقعی ولی در یک رویداد واحد
+    // (طبق قرارداد tutorial:card_played که trickComplete/trickJustCompleted رو هم داره).
+    private val _tutorialCardPlayed = MutableSharedFlow<TutorialCardPlayedEvent>()
+    val tutorialCardPlayed: SharedFlow<TutorialCardPlayedEvent> = _tutorialCardPlayed.asSharedFlow()
 
     // Game started event (رویداد یک‌بارمصرف - برای انیمیشن/ناوبری لحظه‌ای)
     private val _gameStarted = MutableSharedFlow<Boolean>()
@@ -236,6 +261,7 @@ class SocketManager(private val tokenManager: TokenManager) {
         _isConnected.value = false
         _roomState.value = null
         _gameState.value = null
+        _tutorialState.value = null
         _matchmakingQueue.value = null
         _gameStartedForCurrentRoom.value = false
         _voiceWindow.value = null
@@ -490,6 +516,47 @@ class SocketManager(private val tokenManager: TokenManager) {
      */
     fun voiceSpeaking(speaking: Boolean) {
         socket?.emit(SocketEvents.VOICE_SPEAKING, JSONObject().put("speaking", speaking))
+    }
+
+    // =========================================================================
+    // فاز ۱۵ - آموزش داخل‌برنامه‌ای: Client → Server emissions
+    // =========================================================================
+    // برخلاف بقیه‌ی متدهای بالا، این‌ها به هیچ room/Redis وصل نیستن - یک session
+    // in-memory تک‌کاربره روی همون socket connection جاریه (نگاه کن به
+    // phase15-frontend-guide.md). برای همین نیازی به ack نیست؛ نتیجه‌ی هر اکشن
+    // از طریق tutorial:state/tutorial:card_played برمی‌گرده.
+
+    /**
+     * شروع (یا ری‌استارت) یک session آموزشی جدید. برخلاف بقیه‌ی متدهای پایین این
+     * بخش، این یکی suspend و ensureConnected می‌کنه - چون برخلاف GameScreen (که
+     * قبل از رسیدن به این صفحه از طریق createRoom/joinRoom با ack یک اتصال واقعی
+     * تضمین‌شده داره)، کاربر ممکنه مستقیم از منو وارد آموزش بشه با یک سوکت کاملاً
+     * سرد؛ بدون صبر کردن برای هندشیک واقعی، این اولین emit ممکنه گم بشه.
+     */
+    suspend fun tutorialStart() {
+        ensureConnected()
+        socket?.emit(SocketEvents.TUTORIAL_START)
+    }
+
+    /** فقط وقتی stepName == HAKEM_INTRO معتبره. */
+    fun tutorialNextStep() {
+        socket?.emit(SocketEvents.TUTORIAL_NEXT_STEP)
+    }
+
+    /** فقط وقتی stepName == CHOOSE_HOKM معتبره - سرور فقط SPADES رو قبول می‌کنه. */
+    fun tutorialChooseHokm(suit: String) {
+        socket?.emit(SocketEvents.TUTORIAL_CHOOSE_HOKM, JSONObject().put("suit", suit))
+    }
+
+    /** فقط وقتی stepName == PLAYING_TRICK و tutorial.isWaitingForUser == true معتبره. */
+    fun tutorialPlayCard(cardId: String) {
+        socket?.emit(SocketEvents.TUTORIAL_PLAY_CARD, JSONObject().put("cardId", cardId))
+    }
+
+    /** خروج از آموزش - session سمت سرور پاک می‌شه؛ بدون پاسخ. */
+    fun tutorialExit() {
+        socket?.emit(SocketEvents.TUTORIAL_EXIT)
+        _tutorialState.value = null
     }
 
     // =========================================================================
@@ -856,6 +923,48 @@ class SocketManager(private val tokenManager: TokenManager) {
             val speaking = data.optBoolean("speaking", false)
             coroutineScopeEmit(_voicePeerSpeaking, userId to speaking)
         }
+
+        // =========================================================================
+        // فاز ۱۵ - آموزش داخل‌برنامه‌ای
+        // =========================================================================
+
+        s.on(SocketEvents.TUTORIAL_STATE) { args ->
+            val data = args.firstOrNull() as? JSONObject ?: return@on
+            parseTutorialState(data)
+        }
+
+        s.on(SocketEvents.TUTORIAL_CARD_PLAYED) { args ->
+            val data = args.firstOrNull() as? JSONObject ?: return@on
+            val seat = data.optInt("seat", -1)
+            val cardObj = data.optJSONObject("card") ?: return@on
+            val card = com.hokm.platform.domain.Card.fromMap(jsonToMap(cardObj))
+            val trickComplete = data.optBoolean("trickComplete", false)
+            val trickWinningSeat = data.optJSONObject("trickJustCompleted")
+                ?.let { if (it.isNull("winningSeat")) null else it.optInt("winningSeat") }
+
+            // خوش‌بینانه (optimistic) کارت رو به currentTrick محلی اضافه می‌کنیم - دقیقاً
+            // همون منطقی که GAME_CARD_PLAYED بالاتر برای بازی واقعی انجام می‌ده، چون سرور
+            // بین کارت‌های ربات ~۷۰۰ میلی‌ثانیه صبر می‌کنه و tutorial:state بعدی ممکنه دیر برسه.
+            if (seat >= 0) {
+                val current = _tutorialState.value
+                if (current != null && current.base.currentTrick.none { it.seat == seat }) {
+                    val updatedBase = current.base.copy(
+                        currentTrick = current.base.currentTrick + com.hokm.platform.domain.TrickCard(seat = seat, card = card),
+                    )
+                    _tutorialState.value = current.copy(base = updatedBase)
+                }
+            }
+
+            coroutineScopeEmit(
+                _tutorialCardPlayed,
+                TutorialCardPlayedEvent(
+                    seat = seat,
+                    card = card,
+                    trickComplete = trickComplete,
+                    trickWinningSeat = trickWinningSeat,
+                ),
+            )
+        }
     }
 
     /** یک {urls, username?, credential?} رو به VoiceIceServer پارس می‌کنه. */
@@ -966,6 +1075,17 @@ class SocketManager(private val tokenManager: TokenManager) {
             _gameState.value = state
         } catch (e: Exception) {
             Log.e(TAG, "Failed to parse game state: ${e.message}")
+        }
+    }
+
+    // آموزش همیشه از دید seat 0 (کاربر) میاد و room/username واقعی نداره -
+    // toTutorialGameState خودش این رو با yourSeat=0 هندل می‌کنه.
+    private fun parseTutorialState(data: JSONObject) {
+        try {
+            val stateMap = jsonToMap(data)
+            _tutorialState.value = stateMap.toTutorialGameState()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to parse tutorial state: ${e.message}")
         }
     }
 

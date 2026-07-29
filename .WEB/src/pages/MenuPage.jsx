@@ -125,11 +125,30 @@ export default function MenuPage() {
           )}
         </Card>
 
+        {/* آموزش - فاز ۱۵. جلوتر از بازی رنک قرار می‌گیره تا کاربر تازه‌کار
+            قبل از بازی واقعی اول اینجا رو ببینه. */}
+        <button
+          onClick={() => navigate('/tutorial')}
+          disabled={isLoading}
+          className="mt-5 w-full overflow-hidden rounded-[18px] border border-white/10 shadow-lg disabled:opacity-50"
+        >
+          <div
+            className="flex items-center gap-3.5 px-5 py-4"
+            style={{ background: 'linear-gradient(90deg, #1E4D6B, #16374D)' }}
+          >
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 text-lg">🎓</div>
+            <div className="text-right">
+              <div className="font-bold text-white">آموزش</div>
+              <div className="text-sm text-white/70">قوانین حکم رو قدم‌به‌قدم و عملی یاد بگیر</div>
+            </div>
+          </div>
+        </button>
+
         {/* Play ranked */}
         <button
           onClick={() => navigate('/matchmaking/RANKED')}
           disabled={isLoading}
-          className="mt-5 w-full overflow-hidden rounded-[18px] shadow-[0_10px_30px_-8px_rgba(212,169,76,0.45)] disabled:opacity-50"
+          className="mt-3 w-full overflow-hidden rounded-[18px] shadow-[0_10px_30px_-8px_rgba(212,169,76,0.45)] disabled:opacity-50"
         >
           <div
             className="flex items-center gap-3.5 border border-gold-300/40 px-5 py-[18px]"

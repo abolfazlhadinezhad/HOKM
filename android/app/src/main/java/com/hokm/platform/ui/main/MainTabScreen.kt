@@ -70,6 +70,7 @@ fun MainTabScreen(
     onNavigateToWallet: () -> Unit,
     onNavigateToGemStore: () -> Unit,
     onNavigateToLinkPhone: () -> Unit,
+    onNavigateToTutorial: () -> Unit,
     onSessionExpired: () -> Unit,
 ) {
     val tabNavController = rememberNavController()
@@ -89,6 +90,7 @@ fun MainTabScreen(
                 MenuScreen(
                     onNavigateToRoom = onNavigateToRoom,
                     onNavigateToMatchmaking = onNavigateToMatchmaking,
+                    onNavigateToTutorial = onNavigateToTutorial,
                     onSessionExpired = onSessionExpired,
                 )
             }

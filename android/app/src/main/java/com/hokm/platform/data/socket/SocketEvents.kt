@@ -29,6 +29,13 @@ object SocketEvents {
     const val VOICE_MUTE = "voice:mute"
     const val VOICE_SPEAKING = "voice:speaking"
 
+    // فاز ۱۵ - آموزش داخل‌برنامه‌ای (Client → Server)
+    const val TUTORIAL_START = "tutorial:start"
+    const val TUTORIAL_NEXT_STEP = "tutorial:next_step"
+    const val TUTORIAL_CHOOSE_HOKM = "tutorial:choose_hokm"
+    const val TUTORIAL_PLAY_CARD = "tutorial:play_card"
+    const val TUTORIAL_EXIT = "tutorial:exit"
+
     // Server → Client
     const val ROOM_STATE = "room:state"
     const val GAME_STARTED = "game:started"
@@ -62,6 +69,10 @@ object SocketEvents {
     const val VOICE_PEER_LEFT = "voice:peer_left"
     const val VOICE_SIGNAL_RECEIVED = "voice:signal"
     const val VOICE_SPEAKING_RECEIVED = "voice:speaking"
+
+    // فاز ۱۵ - آموزش داخل‌برنامه‌ای (Server → Client)
+    const val TUTORIAL_STATE = "tutorial:state"
+    const val TUTORIAL_CARD_PLAYED = "tutorial:card_played"
 
     // Connection
     const val CONNECT = "connect"

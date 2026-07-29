@@ -80,6 +80,23 @@ data class MatchResult(
 )
 
 /**
+ * فیلد اضافه‌ی مخصوص tutorial:state (فاز ۱۵) - بقیه‌ی فیلدهای این پیام
+ * دقیقاً همون ساختار GameState بازی واقعیه (نگاه کن به toTutorialGameState پایین).
+ */
+data class TutorialInfo(
+    val stepName: String? = null,
+    val message: String = "",
+    val isWaitingForUser: Boolean = false,
+    val finished: Boolean = false,
+)
+
+/** GameState + فیلد tutorial - خروجی toTutorialGameState برای صفحه‌ی آموزش. */
+data class TutorialGameState(
+    val base: GameState = GameState(),
+    val tutorial: TutorialInfo = TutorialInfo(),
+)
+
+/**
  * تبدیل payload خام سرور (خروجی getPlayerView در بک‌اند) به مدل GameState.
  * دست بازیکن‌های دیگه فقط به‌صورت { cardCount } میاد، نه لیست کامل کارت — برای جلوگیری از تقلب.
  * @param usernames نگاشت seat -> نام کاربری، معمولاً از roomState گرفته می‌شه چون در game:state نیست.
@@ -202,4 +219,23 @@ fun Map<*, *>.toGameState(
         roundNumber = roundNumber,
         matchPhase = matchPhase,
     )
+}
+
+/**
+ * تبدیل payload خام tutorial:state به TutorialGameState. طبق قرارداد فاز ۱۵
+ * (نگاه کن به phase15-frontend-guide.md)، بقیه‌ی فیلدهای این پیام دقیقاً همون
+ * ساختار game:state بازی واقعیه - پس همون toGameState بالا رو با yourSeat=0
+ * (کاربر همیشه seat 0 در آموزش) و بدون usernames/botSeats واقعی صدا می‌زنیم،
+ * و فقط فیلد tutorial رو جدا اضافه می‌کنیم.
+ */
+fun Map<*, *>.toTutorialGameState(): TutorialGameState {
+    val base = toGameState(yourSeat = 0, usernames = emptyMap(), botSeats = emptySet())
+    val tutorialMap = this["tutorial"] as? Map<*, *>
+    val tutorial = TutorialInfo(
+        stepName = tutorialMap?.get("stepName") as? String,
+        message = tutorialMap?.get("message") as? String ?: "",
+        isWaitingForUser = tutorialMap?.get("isWaitingForUser") as? Boolean ?: false,
+        finished = tutorialMap?.get("finished") as? Boolean ?: false,
+    )
+    return TutorialGameState(base = base, tutorial = tutorial)
 }

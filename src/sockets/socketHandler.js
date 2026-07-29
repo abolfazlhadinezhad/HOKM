@@ -17,6 +17,14 @@ const clanWarService = require('../services/clanWar.service');
 const chatService = require('../services/chat.service');
 const inviteService = require('../services/invite.service');
 const voiceService = require('../services/voice.service');
+const tutorialSessionManager = require('./tutorialSessionManager');
+const { USER_SEAT: TUTORIAL_USER_SEAT } = require('../game/hokm/tutorial/script');
+
+// فاصله‌ی مکث بین کارت‌های پیاپیِ ربات‌های ساکت آموزش (tutorial:play_card) -
+// همون منطق CARD_PLAYED_TO_TRICK_RESULT_DELAY_MS/TRICK_RESULT_TO_STATE_DELAY_MS
+// پایین‌تر (برای بازی واقعی) رو با یک عدد ساده‌تر برای آموزش تکرار می‌کنه؛
+// چون سناریوی آموزش کوتاهه و همیشه یکسانه، نیازی به دو تایمر جدا نیست.
+const TUTORIAL_BOT_TURN_DELAY_MS = 700;
 
 const RECONNECT_TIMEOUT_MS = 60 * 1000; // 60 seconds to reconnect before seat is freed
 
@@ -284,6 +292,35 @@ function broadcastGameState(io, roomId, preloadedRoom) {
  */
 function emitError(socket, message, code) {
   socket.emit('error', { message, code });
+}
+
+/**
+ * بعد از هر اکشن کاربر در آموزش (انتخاب حکم یا زدن کارت)، اگه نوبت‌های بعدی
+ * مال ربات‌های ساکت اسکریپت‌شده باشن، اون‌ها رو یکی‌یکی (با یک مکث کوتاه
+ * بین‌شون، تا کاربر واقعاً کارت هر ربات رو روی میز ببینه) اجرا می‌کنه و بعد
+ * از هر کدوم state تازه رو broadcast می‌کنه. وقتی دوباره نوبت خودِ کاربر شد
+ * (یا آموزش تموم شد)، متوقف می‌شه.
+ *
+ * نکته: چون آموزش تک‌کاربره و کاملاً in-memory‌ست، نیازی به قفل شبیه
+ * withRoomLock نیست - هیچ نوشتن هم‌زمان دیگه‌ای روی همین session وجود نداره.
+ */
+async function runTutorialBotTurnsThenEmit(socket, engine) {
+  while (true) {
+    const result = engine.playScriptedBotTurnIfAny();
+    if (!result) return; // یا نوبت کاربره، یا آموزش تموم شده
+
+    await wait(TUTORIAL_BOT_TURN_DELAY_MS);
+
+    socket.emit('tutorial:card_played', {
+      seat: result.seat,
+      card: result.card,
+      trickComplete: result.trickComplete,
+      trickJustCompleted: result.trickJustCompleted,
+    });
+    socket.emit('tutorial:state', engine.getPlayerView());
+
+    if (result.roundOver) return;
+  }
 }
 
 /**
@@ -1420,6 +1457,95 @@ function handleSocket(socket, io) {
   });
 
   // =========================================================================
+  // Tutorial Events (فاز ۱۵ — آموزش داخل‌برنامه‌ای حکم ۴ نفره)
+  //
+  // این بخش عمداً هیچ‌کدوم از room.service.js/gameState.repository.js (Redis)
+  // رو استفاده نمی‌کنه - آموزش تک‌نفره‌ست (کاربر + ۳ ربات ساکت اسکریپت‌شده)
+  // و یک session کاملاً in-memory (نگاه کن به tutorialSessionManager.js) براش
+  // کافیه. enforcement (فقط اکشن مرحله‌ی جاری قبول می‌شه) داخل خودِ
+  // TutorialEngine انجام می‌شه؛ این هندلرها فقط لایه‌ی نازک انتقال به سوکت‌ان.
+  // =========================================================================
+
+  socket.on('tutorial:start', () => {
+    try {
+      // اگه کاربر از قبل یک آموزش نیمه‌کاره داشته، از اول شروعش می‌کنیم -
+      // آموزش چیزی نیست که «پیشرفتش» قابل ازدست‌رفتن باشه.
+      const engine = tutorialSessionManager.startSession(socket.id);
+      socket.emit('tutorial:state', engine.getPlayerView());
+    } catch (err) {
+      emitError(socket, err.message, 'TUTORIAL_START_FAILED');
+    }
+  });
+
+  socket.on('tutorial:next_step', () => {
+    try {
+      const engine = tutorialSessionManager.getSession(socket.id);
+      if (!engine) {
+        return emitError(socket, 'No active tutorial session', 'TUTORIAL_NOT_STARTED');
+      }
+
+      engine.acknowledgeIntro();
+      socket.emit('tutorial:state', engine.getPlayerView());
+    } catch (err) {
+      emitError(socket, err.message, err.code || 'TUTORIAL_ACTION_FAILED');
+    }
+  });
+
+  socket.on('tutorial:choose_hokm', async (data) => {
+    try {
+      const engine = tutorialSessionManager.getSession(socket.id);
+      if (!engine) {
+        return emitError(socket, 'No active tutorial session', 'TUTORIAL_NOT_STARTED');
+      }
+
+      const { suit } = data || {};
+      if (!suit) {
+        return emitError(socket, 'suit is required', 'INVALID_PARAMS');
+      }
+
+      engine.chooseHokm(TUTORIAL_USER_SEAT, suit);
+      socket.emit('tutorial:state', engine.getPlayerView());
+
+      // بعد از انتخاب حکم، اولین نوبت (اگه مال ربات باشه) رو خودکار اجرا کن
+      await runTutorialBotTurnsThenEmit(socket, engine);
+    } catch (err) {
+      emitError(socket, err.message, err.code || 'TUTORIAL_ACTION_FAILED');
+    }
+  });
+
+  socket.on('tutorial:play_card', async (data) => {
+    try {
+      const engine = tutorialSessionManager.getSession(socket.id);
+      if (!engine) {
+        return emitError(socket, 'No active tutorial session', 'TUTORIAL_NOT_STARTED');
+      }
+
+      const { cardId } = data || {};
+      if (!cardId) {
+        return emitError(socket, 'cardId is required', 'INVALID_PARAMS');
+      }
+
+      const result = engine.playCard(TUTORIAL_USER_SEAT, cardId);
+      socket.emit('tutorial:card_played', {
+        seat: result.seat,
+        card: result.card,
+        trickComplete: result.trickComplete,
+        trickJustCompleted: result.trickJustCompleted,
+      });
+      socket.emit('tutorial:state', engine.getPlayerView());
+
+      // بعد از کارتِ کاربر، نوبت‌های پیاپیِ ربات‌های ساکت رو خودکار اجرا کن
+      await runTutorialBotTurnsThenEmit(socket, engine);
+    } catch (err) {
+      emitError(socket, err.message, err.code || 'TUTORIAL_ACTION_FAILED');
+    }
+  });
+
+  socket.on('tutorial:exit', () => {
+    tutorialSessionManager.endSession(socket.id);
+  });
+
+  // =========================================================================
   // Reconnect support
   // =========================================================================
 
@@ -1492,6 +1618,9 @@ function handleSocket(socket, io) {
 
   socket.on('disconnect', (reason) => {
     roomManager.untrackUserConnection(userId, socket.id);
+    // اگه این سوکت یک session آموزش in-memory داشته، پاکش کن - وگرنه
+    // tutorialSessionManager برای سوکت‌های قطع‌شده تا ابد نگهش می‌داشت.
+    tutorialSessionManager.endSession(socket.id);
 
     // اگه بازیکن تو صف matchmaking بوده (نه تو یک room)، با قطع اتصال از هر دو
     // صف خارجش می‌کنیم - وگرنه یک "روح" تو صف می‌مونه که هیچ‌وقت سوکتی نداره

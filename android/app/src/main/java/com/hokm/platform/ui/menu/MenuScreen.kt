@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.MilitaryTech
 import androidx.compose.material.icons.filled.MonetizationOn
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -77,6 +78,7 @@ import com.hokm.platform.ui.theme.Yellow400
 fun MenuScreen(
     onNavigateToRoom: (String, String) -> Unit,
     onNavigateToMatchmaking: (QueueType) -> Unit,
+    onNavigateToTutorial: () -> Unit,
     onSessionExpired: () -> Unit,
     viewModel: MenuViewModel = viewModel(),
 ) {
@@ -153,6 +155,15 @@ fun MenuScreen(
             )
 
             Spacer(modifier = Modifier.height(20.dp))
+
+            // آموزش - فاز ۱۵. جلوتر از بازی رنک قرار می‌گیره تا کاربر تازه‌کار
+            // قبل از بازی واقعی اول اینجا رو ببینه.
+            TutorialCard(
+                enabled = !viewModel.isLoading,
+                onClick = onNavigateToTutorial,
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             PlayRankedCard(
                 enabled = !viewModel.isLoading,
@@ -576,6 +587,52 @@ private fun CreatePrivateRoomCard(enabled: Boolean, onClick: () -> Unit) {
                     text = "یه میز جدید بساز و با کد دعوت دوستاتو بیار",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/** ورودی آموزش داخل‌برنامه‌ای حکم ۴ نفره (فاز ۱۵) - تعاملی، روی همون میز واقعی. */
+@Composable
+private fun TutorialCard(enabled: Boolean, onClick: () -> Unit) {
+    Card(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(6.dp, RoundedCornerShape(18.dp), spotColor = Color(0xFF1E4D6B).copy(alpha = 0.5f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Brush.linearGradient(colors = listOf(Color(0xFF1E4D6B), Color(0xFF16374D))))
+                .padding(vertical = 16.dp, horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(imageVector = Icons.Filled.School, contentDescription = null, tint = Color.White)
+            }
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "آموزش",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "قوانین حکم رو قدم‌به‌قدم و عملی یاد بگیر",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.85f),
                 )
             }
         }

@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { socketBus } from './socketManager';
 import { useRoomStore } from '../store/roomStore';
 import { useGameStore } from '../store/gameStore';
+import { useTutorialStore } from '../store/tutorialStore';
 
 /**
  * کامپوننتی بدون UI که رویدادهای خام سوکت رو به state مرکزی (zustand) وصل
@@ -26,6 +27,16 @@ export function SocketBridge() {
       useGameStore.getState().reset();
     });
 
+    // فاز ۱۵ - آموزش. یک session جدا و ساده‌ست، پس فقط دو رویداد لازمه.
+    const offTutorialState = socketBus.on('tutorial:state', (state) =>
+      useTutorialStore.getState().setTutorialState(state),
+    );
+    const offTutorialCardPlayed = socketBus.on('tutorial:card_played', (data) => {
+      if (data?.seat >= 0 && data?.card) {
+        useTutorialStore.getState().applyOptimisticCard(data.seat, data.card);
+      }
+    });
+
     return () => {
       offRoom();
       offGameStarted();
@@ -35,6 +46,8 @@ export function SocketBridge() {
       offRoundOver();
       offMatchOver();
       offRoomClosed();
+      offTutorialState();
+      offTutorialCardPlayed();
     };
   }, []);
 

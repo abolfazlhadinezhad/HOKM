@@ -21,6 +21,7 @@ import androidx.navigation.navArgument
 import com.hokm.platform.HokmApp
 import com.hokm.platform.domain.QueueType
 import com.hokm.platform.ui.game.GameScreen
+import com.hokm.platform.ui.game.TutorialScreen
 import com.hokm.platform.ui.main.MainTabScreen
 import com.hokm.platform.ui.matchmaking.MatchmakingScreen
 import com.hokm.platform.ui.room.RoomScreen
@@ -35,6 +36,7 @@ object Routes {
     const val HOME = "home"
     const val ROOM = "room/{roomId}?mode={mode}"
     const val GAME = "game/{roomId}"
+    const val TUTORIAL = "tutorial"
     const val MATCHMAKING = "matchmaking/{queueType}"
     const val WALLET = "wallet"
     const val SHOP_GEM_STORE = "gem_store"
@@ -100,6 +102,7 @@ fun HokmNavGraph() {
                 onNavigateToWallet = { navController.navigate(Routes.WALLET) },
                 onNavigateToGemStore = { navController.navigate(Routes.SHOP_GEM_STORE) },
                 onNavigateToLinkPhone = { navController.navigate(Routes.LINK_PHONE) },
+                onNavigateToTutorial = { navController.navigate(Routes.TUTORIAL) },
                 onSessionExpired = {
                     // توکن دیگه معتبر نیست (یا کاربر دستی خروج زد) - به‌جای برگردوندن
                     // به یک فرم لاگین، بی‌صدا یه حساب مهمان تازه می‌سازیم و همینجا
@@ -186,6 +189,17 @@ fun HokmNavGraph() {
         ) { backStackEntry ->
             val roomId = backStackEntry.arguments?.getString("roomId") ?: ""
             GameScreen(roomId = roomId, onLeaveGame = { navController.popBackStack() })
+        }
+
+        composable(Routes.TUTORIAL) {
+            TutorialScreen(
+                onExitTutorial = { navController.popBackStack() },
+                onStartRealGame = {
+                    navController.navigate(Routes.matchmaking(QueueType.CASUAL)) {
+                        popUpTo(Routes.TUTORIAL) { inclusive = true }
+                    }
+                },
+            )
         }
     }
 }

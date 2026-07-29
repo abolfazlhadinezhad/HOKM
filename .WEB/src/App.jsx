@@ -25,6 +25,7 @@ const GemStorePage = lazy(() => import('./pages/GemStorePage'));
 const MatchmakingPage = lazy(() => import('./pages/MatchmakingPage'));
 const RoomPage = lazy(() => import('./pages/RoomPage'));
 const GamePage = lazy(() => import('./pages/GamePage'));
+const TutorialPage = lazy(() => import('./pages/TutorialPage'));
 const DirectChatPage = lazy(() => import('./pages/DirectChatPage'));
 const ClanChatPage = lazy(() => import('./pages/ClanChatPage'));
 const ClanPage = lazy(() => import('./pages/ClanPage'));
@@ -66,6 +67,7 @@ function App() {
           <Route path="/matchmaking/:queueType" element={<MatchmakingPage />} />
           <Route path="/room/:roomId" element={<RoomPage />} />
           <Route path="/game/:roomId" element={<GamePage />} />
+          <Route path="/tutorial" element={<TutorialPage />} />
           <Route path="/chat/direct/:userId" element={<DirectChatPage />} />
           <Route path="/chat/clan/:clanId" element={<ClanChatPage />} />
           <Route path="/clan" element={<ClanPage />} />

@@ -27,6 +27,11 @@ export const Events = {
   VOICE_SIGNAL: 'voice:signal',
   VOICE_MUTE: 'voice:mute',
   VOICE_SPEAKING: 'voice:speaking',
+  TUTORIAL_START: 'tutorial:start',
+  TUTORIAL_NEXT_STEP: 'tutorial:next_step',
+  TUTORIAL_CHOOSE_HOKM: 'tutorial:choose_hokm',
+  TUTORIAL_PLAY_CARD: 'tutorial:play_card',
+  TUTORIAL_EXIT: 'tutorial:exit',
 
   // Server -> Client
   ROOM_STATE: 'room:state',
@@ -57,6 +62,8 @@ export const Events = {
   VOICE_PEER_LEFT: 'voice:peer_left',
   VOICE_SIGNAL_RECEIVED: 'voice:signal',
   VOICE_SPEAKING_RECEIVED: 'voice:speaking',
+  TUTORIAL_STATE: 'tutorial:state',
+  TUTORIAL_CARD_PLAYED: 'tutorial:card_played',
 };
 
 /**
@@ -317,6 +324,32 @@ class SocketManagerClass {
     this.socket?.emit(Events.VOICE_SPEAKING, { speaking });
   }
 
+  // ===================== فاز ۱۵ - آموزش داخل‌برنامه‌ای =====================
+  // برخلاف بقیه‌ی متدهای بالا، این‌ها به هیچ room/Redis وصل نیستن - یک session
+  // in-memory تک‌کاربره روی همون socket connection جاریه. برای همین نیازی به
+  // ensureConnected/ack نیست؛ فقط اتصال ساده کافیه (صفحه‌ی آموزش خودش قبل از
+  // start، connect() رو صدا می‌زنه).
+
+  tutorialStart() {
+    this.socket?.emit(Events.TUTORIAL_START);
+  }
+
+  tutorialNextStep() {
+    this.socket?.emit(Events.TUTORIAL_NEXT_STEP);
+  }
+
+  tutorialChooseHokm(suit) {
+    this.socket?.emit(Events.TUTORIAL_CHOOSE_HOKM, { suit });
+  }
+
+  tutorialPlayCard(cardId) {
+    this.socket?.emit(Events.TUTORIAL_PLAY_CARD, { cardId });
+  }
+
+  tutorialExit() {
+    this.socket?.emit(Events.TUTORIAL_EXIT);
+  }
+
   // ===================== Internal =====================
 
   _emitWithAck(event, data) {
@@ -451,6 +484,10 @@ class SocketManagerClass {
     s.on(Events.VOICE_SPEAKING_RECEIVED, (data) =>
       socketBus.emit('voice:speaking', { userId: data?.userId, speaking: Boolean(data?.speaking) }),
     );
+
+    // فاز ۱۵
+    s.on(Events.TUTORIAL_STATE, (data) => this._parseTutorialState(data));
+    s.on(Events.TUTORIAL_CARD_PLAYED, (data) => socketBus.emit('tutorial:card_played', data));
   }
 
   _parseRoomState(data) {
@@ -493,6 +530,13 @@ class SocketManagerClass {
     });
     const state = toGameState(data, this.currentSeat, usernames, botSeats);
     socketBus.emit('game:state', state);
+  }
+
+  // آموزش همیشه از دید seat 0 (کاربر) میاد و room/username واقعی نداره -
+  // برای همین toGameState معمولی رو با yourSeat=0 و usernames خالی صدا می‌زنیم؛
+  // خودِ toTutorialGameState فیلد tutorial رو روی همون نتیجه اضافه می‌کنه.
+  _parseTutorialState(data) {
+    socketBus.emit('tutorial:state', toTutorialGameState(data));
   }
 }
 
@@ -602,6 +646,26 @@ export function toGameState(raw, yourSeat, usernames = {}, botSeats = new Set())
     setsWon,
     roundNumber,
     matchPhase,
+  };
+}
+
+/**
+ * تبدیل payload خام tutorial:state به همون شکل GameState که toGameState
+ * برای بازی واقعی می‌سازه (تا کامپوننت‌های میز - PlayerHandArc/TrickArea/
+ * OpponentPod/HokmBadge - عیناً قابل‌استفاده‌ی مجدد باشن)، به‌علاوه‌ی خودِ
+ * فیلد tutorial که مخصوص این حالته. طبق قرارداد راهنمای فاز ۱۵، کاربر همیشه
+ * seat 0 هست و room واقعی/username در کار نیست.
+ */
+export function toTutorialGameState(raw) {
+  const base = toGameState(raw, 0, {}, new Set());
+  return {
+    ...base,
+    tutorial: {
+      stepName: raw?.tutorial?.stepName ?? null,
+      message: raw?.tutorial?.message ?? '',
+      isWaitingForUser: Boolean(raw?.tutorial?.isWaitingForUser),
+      finished: Boolean(raw?.tutorial?.finished),
+    },
   };
 }
 
