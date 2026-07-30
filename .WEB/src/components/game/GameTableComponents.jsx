@@ -22,9 +22,12 @@ export function FeltTableBackground({ children }) {
 export function TurnGlow({ active }) {
   return (
     <div
-      className="pointer-events-none absolute left-1/2 top-1/2 h-16 w-16 -translate-x-1/2 -translate-y-1/2 rounded-full transition-opacity duration-500"
+      className={`pointer-events-none absolute left-1/2 top-1/2 h-16 w-16 -translate-x-1/2 -translate-y-1/2 rounded-full transition-all duration-500 ${
+        active ? 'animate-turn-pulse' : ''
+      }`}
       style={{
         opacity: active ? 1 : 0,
+        transform: `translate(-50%, -50%) scale(${active ? 1 : 0.7})`,
         background: 'radial-gradient(circle, rgba(250,204,21,0.55), transparent 70%)',
       }}
     />
@@ -36,10 +39,11 @@ export function OpponentPod({ seatLabel, username, cardCount, isHakem, isTurn, h
     <div className="relative flex items-center justify-center">
       <TurnGlow active={isTurn} />
       <div
-        className="relative flex h-12 w-12 items-center justify-center rounded-full bg-gradient-to-br from-dark-700 to-dark-800 text-base font-bold text-light-100"
+        className="relative flex h-12 w-12 items-center justify-center rounded-full bg-gradient-to-br from-dark-700 to-dark-800 text-base font-bold text-light-100 transition-all duration-300 ease-out"
         style={{
           boxShadow: isTurn ? '0 10px 20px -4px rgba(0,0,0,0.6)' : '0 3px 6px -2px rgba(0,0,0,0.5)',
           border: isTurn ? '2px solid #FACC15' : '1px solid rgba(255,255,255,0.15)',
+          transform: isTurn ? 'scale(1.08) translateY(-2px)' : 'scale(1) translateY(0)',
         }}
       >
         {seatLabel}
@@ -81,7 +85,11 @@ export function HokmBadge({ suit }) {
   const info = SUITS[suit] || SUITS.SPADES;
   const color = info.color === 'red' ? '#DC2626' : '#0F172A';
   return (
-    <div className="flex items-center gap-1 rounded-full bg-white px-2.5 py-1">
+    <div
+      key={suit}
+      className="flex items-center gap-1 rounded-full bg-white px-2.5 py-1 animate-badge-pop"
+      style={{ boxShadow: '0 4px 12px -2px rgba(0,0,0,0.4)' }}
+    >
       <span style={{ color }} className="text-base font-bold">
         {info.symbol}
       </span>

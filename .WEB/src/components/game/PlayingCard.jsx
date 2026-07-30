@@ -16,25 +16,33 @@ export function PlayingCard({
   translateYForArc = 0,
   translateX = 0,
   translateYExtra = 0,
+  scale = 1,
   onClick,
+  onMouseEnter,
+  onMouseLeave,
   style = {},
 }) {
   const suit = SUITS[card?.suit] || SUITS.SPADES;
   const suitColor = suit.color === 'red' ? '#991B1B' : '#1E293B';
   const fontSize = width * 0.24;
 
-  const transform = `translate(${translateX}px, ${translateYForArc + translateYExtra}px) rotate(${rotationDeg}deg)`;
+  const transform = `translate(${translateX}px, ${translateYForArc + translateYExtra}px) rotate(${rotationDeg}deg) scale(${scale})`;
 
   return (
     <div
       onClick={enabled && onClick ? () => onClick(card.id) : undefined}
-      className={`absolute rounded-lg ${enabled && onClick ? 'cursor-pointer' : ''}`}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+      className={`absolute rounded-lg will-change-transform ${enabled && onClick ? 'cursor-pointer' : ''}`}
       style={{
         width,
         height,
         transform,
-        transition: 'transform 0.12s ease-out',
-        boxShadow: elevated ? '0 14px 22px -6px rgba(0,0,0,0.6)' : '0 5px 10px -3px rgba(0,0,0,0.5)',
+        transition:
+          'transform 0.22s cubic-bezier(0.34,1.56,0.64,1), box-shadow 0.18s ease-out, opacity 0.2s ease-out',
+        boxShadow: elevated
+          ? '0 16px 26px -6px rgba(0,0,0,0.65), 0 2px 6px rgba(0,0,0,0.3)'
+          : '0 5px 10px -3px rgba(0,0,0,0.5)',
         background: faceDown
           ? 'linear-gradient(135deg, #1D4ED8, #1E3A8A)'
           : 'linear-gradient(135deg, #FFFFFF, #F1F1F4)',

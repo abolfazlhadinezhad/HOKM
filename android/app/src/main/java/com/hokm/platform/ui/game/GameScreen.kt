@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -223,16 +224,25 @@ fun GameScreen(
                     )
                 }
 
-                // بج نوبت شما، پایین‌تر از مرکز
-                if (state?.isMyTurn == true) {
+                // بج نوبت شما، پایین‌تر از مرکز - قبلاً بدون هیچ انیمیشنی یهو ظاهر/محو می‌شد،
+                // الان با یه pop-in (فید + کمی مقیاس از پایین) وارد می‌شه، هم‌سو با بقیه‌ی
+                // overlay ها و پیام‌های گذرای دیگه‌ی این صفحه.
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = state?.isMyTurn == true,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 130.dp),
+                    enter = fadeIn(animationSpec = tween(220)) +
+                        androidx.compose.animation.scaleIn(
+                            initialScale = 0.7f,
+                            animationSpec = tween(220, easing = androidx.compose.animation.core.EaseOutBack),
+                        ),
+                    exit = fadeOut(animationSpec = tween(150)),
+                ) {
                     Text(
                         text = "نوبت شماست",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.secondary,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 130.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(Color.Black.copy(alpha = 0.35f))
                             .padding(horizontal = 12.dp, vertical = 4.dp),
@@ -469,6 +479,18 @@ private fun RoundOverOverlay(
     yourTeam: Int,
 ) {
     val youWon = result.winningTeam == yourTeam
+
+    // پس‌زمینه‌ی نیمه‌شفاف با فید ساده وارد می‌شه، ولی خودِ کارت نتیجه با یه ورود
+    // فنری (کمی از پایین + مقیاس) که حس "افتادن نتیجه روی میز" رو بده - قبلاً کل
+    // overlay بدون هیچ انیمیشنی یهو ظاهر می‌شد.
+    var entered by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { entered = true }
+    val cardProgress by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (entered) 1f else 0f,
+        animationSpec = tween(280, easing = androidx.compose.animation.core.EaseOutBack),
+        label = "roundOverEntry",
+    )
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -477,6 +499,13 @@ private fun RoundOverOverlay(
     ) {
         Column(
             modifier = Modifier
+                .graphicsLayer {
+                    translationY = (1f - cardProgress) * 40.dp.toPx()
+                    val s = 0.85f + 0.15f * cardProgress
+                    scaleX = s
+                    scaleY = s
+                    alpha = cardProgress
+                }
                 .clip(RoundedCornerShape(16.dp))
                 .background(MaterialTheme.colorScheme.surface)
                 .padding(24.dp),
@@ -517,6 +546,16 @@ private fun MatchOverOverlay(
     // پاداش سکه‌ای که خودِ این بازیکن گرفته (فاز ۱۰) - برای همه‌ی mode ها پر می‌شه.
     val yourCoinReward = result.coinRewards.find { it.seat == yourSeat }
 
+    // همون الگوی ورودِ RoundOverOverlay: کارت نتیجه با فید + کمی جابه‌جایی از پایین + مقیاس
+    // وارد می‌شه - قبلاً این overlay هم بدون هیچ انیمیشنی یهو ظاهر می‌شد.
+    var entered by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { entered = true }
+    val cardProgress by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (entered) 1f else 0f,
+        animationSpec = tween(300, easing = androidx.compose.animation.core.EaseOutBack),
+        label = "matchOverEntry",
+    )
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -525,6 +564,13 @@ private fun MatchOverOverlay(
     ) {
         Column(
             modifier = Modifier
+                .graphicsLayer {
+                    translationY = (1f - cardProgress) * 40.dp.toPx()
+                    val s = 0.85f + 0.15f * cardProgress
+                    scaleX = s
+                    scaleY = s
+                    alpha = cardProgress
+                }
                 .clip(RoundedCornerShape(20.dp))
                 .background(MaterialTheme.colorScheme.surface)
                 .padding(28.dp),

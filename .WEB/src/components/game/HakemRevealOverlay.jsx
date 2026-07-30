@@ -38,14 +38,15 @@ function RevealedCard({ card, relativeSeat, isHakemCard }) {
   const x = thrown ? restX : 0;
   const y = thrown ? restY : 0;
   const scale = isHakemCard ? 1.18 : 1;
+  const spinIn = (relativeSeat % 2 === 0 ? -1 : 1) * (thrown ? 0 : 22);
 
   return (
     <div
       className="absolute left-1/2 top-1/2"
       style={{
-        transform: `translate(-50%, -50%) translate(${x}px, ${y}px) scale(${thrown ? scale : 0.6})`,
+        transform: `translate(-50%, -50%) translate(${x}px, ${y}px) rotate(${spinIn}deg) scale(${thrown ? scale : 0.6})`,
         opacity: thrown ? 1 : 0,
-        transition: 'transform 0.32s cubic-bezier(0.34,1.56,0.64,1), opacity 0.22s ease-out',
+        transition: 'transform 0.34s cubic-bezier(0.34,1.56,0.64,1), opacity 0.22s ease-out',
         zIndex: isHakemCard ? 5 : 1,
         filter: isHakemCard ? 'drop-shadow(0 0 14px rgba(250,204,21,0.9))' : 'none',
       }}

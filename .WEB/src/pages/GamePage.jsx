@@ -230,7 +230,7 @@ export default function GamePage() {
             )}
 
             {gameState?.isMyTurn && (
-              <div className="absolute bottom-32 left-1/2 -translate-x-1/2 rounded-xl bg-black/35 px-3 py-1 text-sm font-bold text-accentyellow-400">
+              <div className="absolute bottom-32 left-1/2 -translate-x-1/2 animate-trick-win rounded-xl bg-black/35 px-3 py-1 text-sm font-bold text-accentyellow-400">
                 نوبت شماست
               </div>
             )}
@@ -339,8 +339,8 @@ function RoundOverOverlay({ result, yourTeam }) {
   const oppTeam = myTeam === 0 ? 1 : 0;
   const youWon = result.winningTeam === yourTeam;
   return (
-    <div className="absolute inset-0 flex items-center justify-center bg-black/60">
-      <div className="rounded-2xl bg-dark-800 px-7 py-6 text-center">
+    <div className="absolute inset-0 flex items-center justify-center bg-black/60 animate-fade-in">
+      <div className="animate-badge-pop rounded-2xl bg-dark-800 px-7 py-6 text-center">
         <div className={`text-2xl font-bold ${youWon ? 'text-accentgreen-400' : 'text-accentred-400'}`}>
           {youWon ? 'دور رو بردید! 🎉' : 'دور رو باختید'}
         </div>
@@ -361,8 +361,8 @@ function MatchOverOverlay({ result, yourTeam, yourSeat, onLeave }) {
   const yourCoinReward = result.coinRewards?.find((r) => r.seat === yourSeat);
 
   return (
-    <div className="absolute inset-0 flex items-center justify-center bg-black/75">
-      <div className="max-w-xs rounded-[20px] bg-dark-800 px-8 py-7 text-center">
+    <div className="absolute inset-0 flex items-center justify-center bg-black/75 animate-fade-in">
+      <div className="animate-badge-pop max-w-xs rounded-[20px] bg-dark-800 px-8 py-7 text-center">
         <div className={`text-3xl font-bold ${youWon ? 'text-accentgreen-400' : 'text-accentred-400'}`}>
           {youWon ? '🏆 بازی رو بردید!' : 'بازی رو باختید'}
         </div>

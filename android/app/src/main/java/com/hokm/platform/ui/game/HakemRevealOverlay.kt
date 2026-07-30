@@ -159,10 +159,16 @@ private fun RevealedCard(
         Modifier
     }
 
+    // همون افکت چرخش-حین-پرواز TrickArea اینجا هم اضافه شد تا پخش کارت تعیین‌حاکم با
+    // بقیه‌ی جاهایی که کارت روی میز پرت می‌شه یکدست به‌نظر برسه - قبلاً فقط جابه‌جایی
+    // مستقیم بدون چرخش داشت.
+    val flightSpin = (1f - progress) * 180f * (if (relativeSeat % 2 == 0) 1f else -1f)
+
     Box(
         modifier = cardModifier.graphicsLayer {
             translationX = restXDp.toPx() * progress
             translationY = restYDp.toPx() * progress
+            rotationZ = flightSpin
             val currentScale = 0.6f + (scale - 0.6f) * progress
             scaleX = currentScale
             scaleY = currentScale

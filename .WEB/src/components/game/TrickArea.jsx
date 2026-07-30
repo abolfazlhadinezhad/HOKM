@@ -38,15 +38,23 @@ function rotationForRelativeSeat(relativeSeat) {
 
 function AnimatedTrickCard({ card, relativeSeat, collectingTowardRelativeSeat }) {
   const [progress, setProgress] = useState(0);
+  const [justLanded, setJustLanded] = useState(false);
 
   useEffect(() => {
     setProgress(0);
+    setJustLanded(false);
     const raf = requestAnimationFrame(() => setProgress(1));
-    return () => cancelAnimationFrame(raf);
+    // بعد از رسیدن به مقصد، یه لرزش کوچیک (rebound) اضافه می‌کنیم تا حس
+    // برخورد فیزیکی کارت با میز بیشتر بشه.
+    const landTimer = setTimeout(() => setJustLanded(true), 320);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(landTimer);
+    };
   }, [card.id]);
 
   const collecting = collectingTowardRelativeSeat != null;
-  const [startX, startY] = offsetForRelativeSeat(relativeSeat, 100);
+  const [startX, startY] = offsetForRelativeSeat(relativeSeat, 130);
   const restDistance = TRICK_CARD_HEIGHT / 2 + 20;
   const [restX, restY] = offsetForRelativeSeat(relativeSeat, restDistance);
 
@@ -55,26 +63,28 @@ function AnimatedTrickCard({ card, relativeSeat, collectingTowardRelativeSeat })
 
   let finalX = dropX;
   let finalY = dropY;
-  let scale = 1;
-  let alpha = 0.4 + 0.6 * progress;
+  let scale = justLanded && !collecting ? 1 : 1.04 - progress * 0.04;
+  let alpha = 0.35 + 0.65 * progress;
+  let rotation = rotationForRelativeSeat(relativeSeat) + (1 - progress) * (relativeSeat % 2 === 0 ? -18 : 18);
 
   if (collecting) {
-    const [targetX, targetY] = offsetForRelativeSeat(collectingTowardRelativeSeat, 150);
+    const [targetX, targetY] = offsetForRelativeSeat(collectingTowardRelativeSeat, 170);
     finalX = dropX + (targetX - dropX);
     finalY = dropY + (targetY - dropY);
-    scale = 0.7;
+    scale = 0.6;
     alpha = 0;
+    rotation = rotationForRelativeSeat(relativeSeat) * 1.4;
   }
 
   return (
     <div
       className="absolute left-1/2 top-1/2"
       style={{
-        transform: `translate(-50%, -50%) translate(${finalX}px, ${finalY}px) rotate(${rotationForRelativeSeat(relativeSeat)}deg) scale(${scale})`,
+        transform: `translate(-50%, -50%) translate(${finalX}px, ${finalY}px) rotate(${rotation}deg) scale(${scale})`,
         opacity: alpha,
         transition: collecting
-          ? 'transform 0.38s cubic-bezier(0.4,0,0.2,1), opacity 0.38s cubic-bezier(0.4,0,0.2,1)'
-          : 'transform 0.32s cubic-bezier(0.34,1.56,0.64,1)',
+          ? 'transform 0.4s cubic-bezier(0.4,0,0.2,1), opacity 0.4s cubic-bezier(0.4,0,0.2,1)'
+          : 'transform 0.34s cubic-bezier(0.34,1.56,0.64,1), opacity 0.28s ease-out',
       }}
     >
       <PlayingCard card={card} width={TRICK_CARD_WIDTH} height={TRICK_CARD_HEIGHT} elevated style={{ position: 'static' }} />
