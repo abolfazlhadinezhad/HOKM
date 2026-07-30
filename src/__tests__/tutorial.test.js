@@ -276,6 +276,9 @@ describe('TutorialEngine', () => {
     const view = engine.getPlayerView();
     expect(view.tutorial).toBeDefined();
     expect(view.tutorial.stepName).toBe(TUTORIAL_STEPS.HAKEM_INTRO);
-    expect(view.hands[USER_SEAT]).toHaveLength(0); // قبل از chooseHokm هنوز دستی پخش نشده (فقط دیل تکی حاکم انجام شده)
+    // از دور اول به بعد، حاکم بلافاصله بعد از تعیین‌شدن (dealForHakem) ۵ کارت
+    // اولش رو می‌بینه - قبل از این‌که خال حکم رو انتخاب کنه؛ پخش کامل به ۱۳
+    // کارت فقط *بعد* از chooseHokm انجام می‌شه.
+    expect(view.hands[USER_SEAT]).toHaveLength(5);
   });
 });

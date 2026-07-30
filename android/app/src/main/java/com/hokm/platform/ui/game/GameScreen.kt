@@ -62,6 +62,9 @@ fun GameScreen(
     var lastRoundOver by remember { mutableStateOf<com.hokm.platform.data.socket.RoundOverEvent?>(null) }
     // نتیجه‌ی پایان کل بازی (match) - یک تیم به ۷ ست رسیده. این دائمیه (تا وقتی کاربر خارج بشه).
     var matchResult by remember { mutableStateOf<com.hokm.platform.domain.MatchResult?>(null) }
+    // انیمیشن پخش تکیِ تعیین حاکم (game:started) - وقتی revealSequence خالی باشه
+    // (دور دوم به بعد)، این هرگز ست نمی‌شه و overlay اصلاً رندر نمی‌شه.
+    var hakemReveal by remember { mutableStateOf<com.hokm.platform.data.socket.HakemRevealEvent?>(null) }
 
     LaunchedEffect(roomId) {
         viewModel.connectToGame(roomId)
@@ -78,6 +81,13 @@ fun GameScreen(
             collectingToward = event.winningSeat
             kotlinx.coroutines.delay(420)
             collectingToward = null
+        }
+    }
+
+    // شروع بازی/دور: اگه revealSequence خالی نباشه، پخش تکیِ تعیین حاکم رو نشون بده.
+    LaunchedEffect(Unit) {
+        viewModel.hakemReveal.collect { event ->
+            hakemReveal = if (event.revealSequence.isNotEmpty()) event else null
         }
     }
 
@@ -107,7 +117,10 @@ fun GameScreen(
     }
 
     val state = gameState
-    val yourSeat = state?.yourSeat ?: -1
+    // در لحظه‌ی game:started ممکنه state?.yourSeat هنوز -1/قدیمی باشه (سرور همیشه
+    // game:started رو قبل از game:state می‌فرسته) - resolveYourSeat به roomState
+    // فال‌بک می‌کنه که زودتر پر می‌شه، پس انیمیشن تعیین حاکم موقعیت درست رو می‌بینه.
+    val yourSeat = viewModel.resolveYourSeat()
 
     fun relativeSeatOf(seat: Int): Int {
         if (yourSeat < 0) return seat
@@ -185,13 +198,28 @@ fun GameScreen(
 
                 // وسط میز: کارت‌های دست جاری
                 Box(modifier = Modifier.align(Alignment.Center)) {
-                    if (state?.currentTrick.isNullOrEmpty() && collectingToward == null) {
+                    if (state?.currentTrick.isNullOrEmpty() && collectingToward == null && hakemReveal == null) {
                         EmptyTrickHint()
                     }
                     TrickArea(
                         cards = state?.currentTrick ?: emptyList(),
                         relativeSeatOf = ::relativeSeatOf,
                         collectingToward = collectingToward,
+                    )
+                }
+
+                // انیمیشن تعیین حاکم: پخش تکی کارت‌ها تا اولین آس
+                hakemReveal?.let { reveal ->
+                    HakemRevealOverlay(
+                        revealSequence = reveal.revealSequence,
+                        hakemSeat = reveal.hakemSeat,
+                        relativeSeatOf = ::relativeSeatOf,
+                        seatLabel = { seat ->
+                            state?.seats?.firstOrNull { it.seat == seat }?.username
+                                ?: "بازیکن ${seat + 1}"
+                        },
+                        onDone = { hakemReveal = null },
+                        modifier = Modifier.align(Alignment.Center),
                     )
                 }
 

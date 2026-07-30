@@ -14,7 +14,10 @@ const {
   shuffle,
   createShuffledDeck,
   dealToFindHakem,
+  dealInitialFive,
+  dealRemaining,
   dealFullHands,
+  INITIAL_HAND_SIZE,
   selectHokmSuit,
   HokmSelectionError,
   isValidPlay,
@@ -184,6 +187,61 @@ describe('dealer', () => {
     for (let seat = 0; seat < 4; seat++) {
       expect(hands[seat]).toHaveLength(13);
     }
+  });
+
+  test('dealInitialFive deals exactly 5 cards to each of 4 players', () => {
+    const { hands } = dealInitialFive(0);
+    expect(INITIAL_HAND_SIZE).toBe(5);
+    for (let seat = 0; seat < 4; seat++) {
+      expect(hands[seat]).toHaveLength(5);
+    }
+  });
+
+  test('dealInitialFive returns a remainingDeck of exactly 32 unique cards not present in any hand', () => {
+    const { hands, remainingDeck } = dealInitialFive(0);
+    expect(remainingDeck).toHaveLength(32);
+
+    const dealtIds = new Set([...hands[0], ...hands[1], ...hands[2], ...hands[3]].map((c) => c.id));
+    const remainingIds = remainingDeck.map((c) => c.id);
+    expect(new Set(remainingIds).size).toBe(32);
+    for (const id of remainingIds) {
+      expect(dealtIds.has(id)).toBe(false);
+    }
+  });
+
+  test('dealInitialFive + dealRemaining together distribute all 52 cards uniquely, 13 per player', () => {
+    const startSeat = 1;
+    const { hands: initialHands, remainingDeck } = dealInitialFive(startSeat);
+    const { hands: finalHands } = dealRemaining(initialHands, remainingDeck, startSeat);
+
+    for (let seat = 0; seat < 4; seat++) {
+      expect(finalHands[seat]).toHaveLength(13);
+    }
+    const allCards = [...finalHands[0], ...finalHands[1], ...finalHands[2], ...finalHands[3]];
+    expect(allCards).toHaveLength(52);
+    expect(new Set(allCards.map((c) => c.id)).size).toBe(52);
+  });
+
+  test('dealRemaining preserves each player\'s original 5 cards as a prefix of their final 13', () => {
+    const startSeat = 0;
+    const { hands: initialHands, remainingDeck } = dealInitialFive(startSeat);
+    const { hands: finalHands } = dealRemaining(initialHands, remainingDeck, startSeat);
+
+    for (let seat = 0; seat < 4; seat++) {
+      const originalIds = initialHands[seat].map((c) => c.id);
+      const finalPrefixIds = finalHands[seat].slice(0, 5).map((c) => c.id);
+      expect(finalPrefixIds).toEqual(originalIds);
+    }
+  });
+
+  test('dealRemaining does not mutate the existingHands argument', () => {
+    const startSeat = 0;
+    const { hands: initialHands, remainingDeck } = dealInitialFive(startSeat);
+    const snapshotBefore = JSON.parse(JSON.stringify(initialHands));
+
+    dealRemaining(initialHands, remainingDeck, startSeat);
+
+    expect(initialHands).toEqual(snapshotBefore);
   });
 });
 
@@ -417,6 +475,61 @@ describe('HokmRoundEngine', () => {
     expect(result).toHaveProperty('revealSequence');
   });
 
+  test('dealForHakem immediately deals exactly 5 cards to each player (visible to all, before hokm is chosen)', () => {
+    const engine = new HokmRoundEngine({ rng: deterministicRng });
+    engine.dealForHakem();
+    for (let seat = 0; seat < 4; seat++) {
+      expect(engine.hands[seat]).toHaveLength(5);
+    }
+  });
+
+  test('getPlayerView in HOKM_SELECTION phase shows every seat their own 5 cards, not just the hakem', () => {
+    const engine = new HokmRoundEngine({ rng: deterministicRng });
+    const { hakemSeat } = engine.dealForHakem();
+    for (let seat = 0; seat < 4; seat++) {
+      const view = engine.getPlayerView(seat);
+      // Own hand: fully visible, exactly 5 cards - regardless of whether this
+      // seat is the hakem. Only the hakem *decides* the suit, but everyone
+      // can already see their own initial 5.
+      expect(view.hands[seat]).toHaveLength(5);
+      // Other seats: only cardCount is exposed, never actual cards.
+      for (let otherSeat = 0; otherSeat < 4; otherSeat++) {
+        if (otherSeat === seat) continue;
+        expect(view.hands[otherSeat]).toEqual({ cardCount: 5 });
+      }
+    }
+    expect(hakemSeat).toBeGreaterThanOrEqual(0);
+  });
+
+  test('dealForHakem with forcedHakemSeat (round 2+) still deals the initial 5 cards to everyone', () => {
+    const engine = new HokmRoundEngine({ rng: deterministicRng, forcedHakemSeat: 2, startSeat: 2 });
+    const { hakemSeat, revealSequence } = engine.dealForHakem();
+    expect(hakemSeat).toBe(2);
+    expect(revealSequence).toEqual([]); // no single-card reveal on forced rounds
+    for (let seat = 0; seat < 4; seat++) {
+      expect(engine.hands[seat]).toHaveLength(5);
+    }
+  });
+
+  test('chooseHokm completes each hand from 5 to 13 cards, preserving the original 5 as a prefix', () => {
+    const engine = new HokmRoundEngine({ rng: deterministicRng });
+    const { hakemSeat } = engine.dealForHakem();
+    const initialFiveIds = {};
+    for (let seat = 0; seat < 4; seat++) {
+      initialFiveIds[seat] = engine.hands[seat].map((c) => c.id);
+    }
+
+    engine.chooseHokm(hakemSeat, 'SPADES');
+
+    for (let seat = 0; seat < 4; seat++) {
+      expect(engine.hands[seat]).toHaveLength(13);
+      expect(engine.hands[seat].slice(0, 5).map((c) => c.id)).toEqual(initialFiveIds[seat]);
+    }
+    // All 52 cards distributed uniquely across the 4 completed hands.
+    const allIds = [0, 1, 2, 3].flatMap((seat) => engine.hands[seat].map((c) => c.id));
+    expect(new Set(allIds).size).toBe(52);
+  });
+
   test('chooseHokm transitions to PLAYING and deals hands', () => {
     const engine = new HokmRoundEngine({ rng: deterministicRng });
     const { hakemSeat } = engine.dealForHakem();
@@ -538,6 +651,43 @@ describe('HokmRoundEngine', () => {
     expect(restored.hokmSuit).toBe(engine.hokmSuit);
     expect(restored.turnSeat).toBe(engine.turnSeat);
     expect(restored.currentTrick).toHaveLength(engine.currentTrick.length);
+  });
+
+  test('toJSON/fromJSON round-trip mid-HOKM_SELECTION (between dealForHakem and chooseHokm) preserves the remaining deck so chooseHokm still completes hands correctly', () => {
+    // این دقیقاً سناریوی واقعیه: بین تعیین حاکم و انتخاب خال حکم، room توی
+    // Redis ذخیره و دوباره خونده می‌شه (دو request/socket-event مجزا).
+    const engine = new HokmRoundEngine({ rng: deterministicRng });
+    const { hakemSeat } = engine.dealForHakem();
+    const fiveCardIds = {};
+    for (let seat = 0; seat < 4; seat++) {
+      fiveCardIds[seat] = engine.hands[seat].map((c) => c.id);
+    }
+
+    const json = engine.toJSON();
+    // rng عمداً یک instance تازه/بی‌ربط می‌گیره - چون chooseHokm دیگه نباید
+    // اصلاً rng صدا بزنه؛ اگه بزنه، این تست fail می‌شه چون خروجی با fiveCardIds
+    // سازگار نمی‌مونه.
+    let otherSeed = 999;
+    const otherRng = () => {
+      otherSeed = (otherSeed * 48271) % 2147483647;
+      return (otherSeed - 1) / 2147483646;
+    };
+    const restored = HokmRoundEngine.fromJSON(json, { rng: otherRng });
+
+    expect(restored.phase).toBe(PHASES.HOKM_SELECTION);
+    for (let seat = 0; seat < 4; seat++) {
+      expect(restored.hands[seat].map((c) => c.id)).toEqual(fiveCardIds[seat]);
+    }
+
+    restored.chooseHokm(hakemSeat, 'HEARTS');
+
+    expect(restored.phase).toBe(PHASES.PLAYING);
+    for (let seat = 0; seat < 4; seat++) {
+      expect(restored.hands[seat]).toHaveLength(13);
+      expect(restored.hands[seat].slice(0, 5).map((c) => c.id)).toEqual(fiveCardIds[seat]);
+    }
+    const allIds = [0, 1, 2, 3].flatMap((seat) => restored.hands[seat].map((c) => c.id));
+    expect(new Set(allIds).size).toBe(52);
   });
 
   test('getPlayerView hides other players cards', () => {

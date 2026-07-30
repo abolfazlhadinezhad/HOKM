@@ -30,6 +30,11 @@ data class GameState(
 ) {
     /** کارت‌هایی که با توجه به قانون فالوی خال، الان بازی‌شون مجازه. */
     fun playableCardIds(): Set<String> {
+        // در فاز HOKM_SELECTION، بازیکن ۵ کارت اولش رو می‌بینه ولی هنوز بازی
+        // (PLAYING) شروع نشده - این کارت‌ها فقط باید نمایش داده بشن، نه
+        // قابل‌کلیک؛ وگرنه چون ledSuit هم هنوز null هست، پایین‌تر همه‌شون
+        // اشتباهاً «قابل‌بازی» علامت می‌خوردن.
+        if (phase != "PLAYING") return emptySet()
         if (ledSuit == null) return hand.map { it.id }.toSet()
         val followable = hand.filter { it.suit.name == ledSuit }
         return if (followable.isNotEmpty()) {

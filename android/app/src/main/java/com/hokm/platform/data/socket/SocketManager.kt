@@ -43,6 +43,18 @@ import java.net.URI
 data class TrickResultEvent(val winningSeat: Int)
 
 /**
+ * خروجی رویداد game:started - همراه با پخش تکیِ سرور برای تعیین حاکم.
+ * revealSequence ترتیب دقیق seat-به-seatِ کارت‌هایی هست که سرور رو کرده تا
+ * به اولین آس برسه (نگاه کن به dealer.js::dealToFindHakem سمت بک‌اند)؛ از
+ * دور دوم به بعد (حاکمِ تیمِ برنده‌ی دور قبل) این لیست خالیه چون پخشی انجام
+ * نشده و UI باید مستقیم hakemSeat رو نشون بده، بدون انیمیشن.
+ */
+data class HakemRevealEvent(
+    val hakemSeat: Int,
+    val revealSequence: List<com.hokm.platform.domain.TrickCard>,
+)
+
+/**
  * خروجی tutorial:card_played (فاز ۱۵). trickJustCompleted فقط وقتی
  * trickComplete=true پره؛ teachKey بیشتر برای دیباگ/لاگ داخلیه و لازم نیست
  * توی UI نمایش داده بشه (پیام واقعی همیشه از tutorial.message میاد).
@@ -127,6 +139,13 @@ class SocketManager(private val tokenManager: TokenManager) {
     // Game started event (رویداد یک‌بارمصرف - برای انیمیشن/ناوبری لحظه‌ای)
     private val _gameStarted = MutableSharedFlow<Boolean>()
     val gameStarted: SharedFlow<Boolean> = _gameStarted.asSharedFlow()
+
+    // جزئیات کامل game:started (hakemSeat + revealSequence) - برای پخش انیمیشنِ
+    // تعیین حاکم. جدا از _gameStarted بالا نگه داشته شده چون اون فقط یک سیگنال
+    // boolean ساده‌ست (برای ناوبری RoomViewModel) و تغییرش می‌تونست مصرف‌کننده‌های
+    // فعلیش رو بشکنه.
+    private val _hakemReveal = MutableSharedFlow<HakemRevealEvent>()
+    val hakemReveal: SharedFlow<HakemRevealEvent> = _hakemReveal.asSharedFlow()
 
     // همون سیگنال، ولی به‌صورت StateFlow با replay - چون SharedFlow بالا
     // subscriber ندید رویداد رو گم می‌کنه. برای matchmaking این ریسک واقعیه:
@@ -642,9 +661,25 @@ class SocketManager(private val tokenManager: TokenManager) {
 
         s.on(SocketEvents.GAME_STARTED) { args ->
             val data = args.firstOrNull() as? JSONObject
-            Log.d(TAG, "Game started: hakemSeat=${data?.optInt("hakemSeat")}")
+            val hakemSeat = data?.optInt("hakemSeat") ?: -1
+            Log.d(TAG, "Game started: hakemSeat=$hakemSeat")
             _gameStartedForCurrentRoom.value = true
             coroutineScopeEmit(_gameStarted, true)
+
+            val revealArray = data?.optJSONArray("revealSequence")
+            val revealSequence = mutableListOf<com.hokm.platform.domain.TrickCard>()
+            if (revealArray != null) {
+                for (i in 0 until revealArray.length()) {
+                    val entry = revealArray.optJSONObject(i) ?: continue
+                    val seat = entry.optInt("seat", -1)
+                    val cardObj = entry.optJSONObject("card") ?: continue
+                    val card = com.hokm.platform.domain.Card.fromMap(jsonToMap(cardObj))
+                    if (seat >= 0) {
+                        revealSequence.add(com.hokm.platform.domain.TrickCard(seat = seat, card = card))
+                    }
+                }
+            }
+            coroutineScopeEmit(_hakemReveal, HakemRevealEvent(hakemSeat = hakemSeat, revealSequence = revealSequence))
         }
 
         s.on(SocketEvents.GAME_HOKM_CHOSEN) { args ->

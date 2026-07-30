@@ -32,19 +32,18 @@ function requireStrategy(difficulty) {
 /**
  * تصمیم‌گیری برای انتخاب خال حکم توسط ربات (وقتی ربات، حاکم دور باشه).
  *
- * توجه مهم درباره‌ی قانون این پروژه: طبق پیاده‌سازی فعلی gameEngine.js (و کلاینت
- * اندروید/تست‌های موجود)، حاکم خال حکم رو *قبل* از دیدن دست کامل ۱۳ کارتی‌اش انتخاب
- * می‌کنه - پخش کامل فقط *بعد* از chooseHokm انجام می‌شه (dealFullHands داخل chooseHokm
- * صدا زده می‌شه). این یعنی هیچ بازیکنی (انسان یا ربات) در لحظه‌ی انتخاب خال، اطلاعاتی
- * از دستش نداره؛ تنها اطلاعات موجود، خودِ revealSequence (کارت‌های آشکارشده در پخش
- * تعیین حاکم) است. پس این تابع عمداً کاری با «بهترین خال بر اساس دست» نداره -
- * چون اون دست هنوز وجود نداره - و به‌جاش یک انتخاب معقول بر اساس revealSequence
- * (کارت‌های خودِ ربات که در پخش تعیین حاکم آشکار شدن) انجام می‌ده.
+ * از دور اول به بعد، حاکم (چه انسان چه ربات) قبل از انتخاب خال، ۵ کارت اول
+ * واقعی خودش رو می‌بینه (نگاه کن به gameEngine.js::dealForHakem/dealInitialFive)
+ * - این ۵ کارت در engine.hands[seat] موجوده. این تابع دقیقاً از همین دستِ
+ * واقعی استفاده می‌کنه، نه revealSequence (که کارت‌های آشکارشده در پخشِ *تعیین
+ * حاکم* هستن - از یک دسته‌ی کاملاً مجزا و بی‌ربط به دست واقعی بازیکن‌ها؛
+ * پارامتر revealSequence فقط برای سازگاری عقب‌رو نگه داشته شده و در حالت
+ * عادی دیگه استفاده نمی‌شه).
  *
  * @param {object} engine - نمونه‌ی HokmRoundEngine (باید در فاز HOKM_SELECTION باشه)
  * @param {number} seat - seat ربات (باید برابر engine.hakemSeat باشه)
  * @param {'EASY'|'MEDIUM'|'HARD'} difficulty
- * @param {Array<{seat:number, card:object}>} [revealSequence] - خروجی dealForHakem
+ * @param {Array<{seat:number, card:object}>} [revealSequence] - فقط fallback؛ در حالت عادی استفاده نمی‌شه
  * @returns {string} خال انتخاب‌شده
  */
 function decideHokmSuit(engine, seat, difficulty, revealSequence = []) {
@@ -54,13 +53,19 @@ function decideHokmSuit(engine, seat, difficulty, revealSequence = []) {
     throw new BotError(`seat ${seat} حاکم نیست - نمی‌تونه خال حکم رو انتخاب کنه`);
   }
 
-  const ownRevealedCards = revealSequence.filter((r) => r.seat === seat).map((r) => r.card);
+  const ownHand = engine.hands ? engine.hands[seat] : null;
+  if (ownHand && ownHand.length > 0) {
+    return strategy.chooseHokmSuit({ hand: ownHand });
+  }
 
+  // fallback برای سازگاری عقب‌رو (مثلاً snapshot قدیمی که هنوز hands رو در
+  // این فاز نداره) - از کارت‌های آشکارشده در پخش تعیین حاکم استفاده می‌کنه.
+  const ownRevealedCards = revealSequence.filter((r) => r.seat === seat).map((r) => r.card);
   if (ownRevealedCards.length > 0) {
     return strategy.chooseHokmSuit({ hand: ownRevealedCards });
   }
 
-  // اگه هیچ کارت آشکارشده‌ای در دسترس نبود (حالت نظری نادر)، بازم باید یک خال معتبر
+  // اگه هیچ کدوم در دسترس نبود (حالت نظری نادر)، بازم باید یک خال معتبر
   // برگردونه؛ یک انتخاب یکنواخت معقول بین خال‌ها.
   return SUITS_FALLBACK[Math.floor(Math.random() * SUITS_FALLBACK.length)];
 }

@@ -503,11 +503,33 @@ describe('botController', () => {
     }
   });
 
-  test('decideHokmSuit uses revealed cards belonging to the hakem seat', () => {
+  test('decideHokmSuit uses the hakem\'s real 5-card hand (dealt by dealForHakem), not revealSequence', () => {
     const engine = new HokmRoundEngine({ rng: fixedRng(0.42) });
     const { hakemSeat } = engine.dealForHakem();
 
-    // Build a fake revealSequence where hakemSeat's only revealed card is a SPADES ace
+    // engine.hands[hakemSeat] is now the real 5-card hand dealt alongside
+    // hakem determination - this is what the bot should actually use.
+    const realHand = engine.hands[hakemSeat];
+    const suitCounts = {};
+    for (const c of realHand) {
+      suitCounts[c.suit] = (suitCounts[c.suit] || 0) + 1;
+    }
+    const expectedSuit = Object.entries(suitCounts).sort((a, b) => b[1] - a[1])[0][0];
+
+    // Pass a deliberately misleading revealSequence (all hearts) to prove it's ignored
+    // whenever a real hand is available.
+    const misleadingRevealSequence = [{ seat: hakemSeat, card: card('A_HEARTS') }];
+
+    const suit = decideHokmSuit(engine, hakemSeat, 'EASY', misleadingRevealSequence);
+    expect(suit).toBe(expectedSuit);
+  });
+
+  test('decideHokmSuit falls back to revealSequence when engine.hands is not yet populated (backward compatibility)', () => {
+    const engine = new HokmRoundEngine({ rng: fixedRng(0.42) });
+    const { hakemSeat } = engine.dealForHakem();
+    // Simulate an old snapshot restored before this feature existed.
+    engine.hands = null;
+
     const revealSequence = [
       { seat: (hakemSeat + 1) % 4, card: card('2_HEARTS') },
       { seat: hakemSeat, card: card('A_SPADES') },

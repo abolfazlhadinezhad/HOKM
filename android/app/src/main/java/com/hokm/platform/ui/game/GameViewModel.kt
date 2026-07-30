@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.hokm.platform.HokmApp
+import com.hokm.platform.data.socket.HakemRevealEvent
 import com.hokm.platform.data.socket.RoundOverEvent
 import com.hokm.platform.data.socket.TrickResultEvent
 import com.hokm.platform.domain.GameState
@@ -26,6 +27,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private val _trickResult = MutableSharedFlow<TrickResultEvent>()
     val trickResult: SharedFlow<TrickResultEvent> = _trickResult.asSharedFlow()
 
+    // شروع بازی/دور همراه با جزئیات پخش برای انیمیشن تعیین حاکم (نگاه کن به
+    // HakemRevealEvent) - از دور دوم به بعد revealSequence خالیه و UI باید
+    // انیمیشن رو رد کنه.
+    private val _hakemReveal = MutableSharedFlow<HakemRevealEvent>()
+    val hakemReveal: SharedFlow<HakemRevealEvent> = _hakemReveal.asSharedFlow()
+
     // پایان یک دور (ست) - سرور خودش ~۱ ثانیه بعد دور بعدی رو خودکار شروع می‌کنه؛
     // این فقط برای نمایش موقت یک overlay «نتیجه‌ی دور» استفاده می‌شه.
     private val _roundOver = MutableSharedFlow<RoundOverEvent>()
@@ -47,6 +54,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             socketManager.trickResult.collect { event ->
                 _trickResult.emit(event)
+            }
+        }
+        viewModelScope.launch {
+            socketManager.hakemReveal.collect { event ->
+                _hakemReveal.emit(event)
             }
         }
         viewModelScope.launch {
@@ -96,6 +108,18 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun leaveGame() {
         socketManager.leaveRoom()
         _gameState.value = null
+    }
+
+    /**
+     * seat خودمون رو برمی‌گردونه، با اولویت gameState.yourSeat؛ اگه هنوز game:state
+     * نرسیده باشه (مثلاً درست بعد از game:started، چون سرور همیشه game:started رو
+     * *قبل* از game:state می‌فرسته)، به روی roomState.yourSeat که زودتر پر می‌شه
+     * برمی‌گرده - وگرنه انیمیشن تعیین حاکم موقعیت صندلی‌ها رو اشتباه محاسبه می‌کنه.
+     */
+    fun resolveYourSeat(): Int {
+        val fromGameState = _gameState.value?.yourSeat
+        if (fromGameState != null && fromGameState >= 0) return fromGameState
+        return socketManager.roomState.value?.yourSeat ?: -1
     }
 
     fun disconnect() {

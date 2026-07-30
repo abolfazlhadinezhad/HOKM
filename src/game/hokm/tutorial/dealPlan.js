@@ -1,7 +1,16 @@
 // از روی SCRIPTED_HANDS (در script.js)، دو ترتیب دقیق دسته‌ی کارت لازم برای
-// دو مرحله‌ی پخش موتور واقعی بازی رو می‌سازه:
-//   ۱) dealForHakem: پخش تکی از seat شروع (۰) تا وقتی یکی آس بیاره
-//   ۲) dealFullHands (داخل chooseHokm): پخش کامل ۱۳ کارتی از nextSeat(hakemSeat)
+// دو فراخوانی rng ای که HokmRoundEngine.dealForHakem() امروز انجام می‌ده رو
+// می‌سازه:
+//   ۱) dealToFindHakem: پخش تکی از seat شروع (۰) تا وقتی یکی آس بیاره
+//   ۲) dealInitialFive: یک دک ۵۲تایی که ۲۰ کارت اولش (۵ تا هر seat) دست
+//      اولیه‌ی هر seat رو می‌سازه و ۳۲ کارت باقیمونده‌ش (که در chooseHokm
+//      توسط dealRemaining، بدون فراخوانی rng جدید، مصرف می‌شه) ۸ کارت بعدی
+//      هر seat رو تشکیل می‌ده - در مجموع دقیقاً SCRIPTED_HANDS.
+//
+// نکته‌ی مهم: chooseHokm() دیگه هیچ rng ای صدا نمی‌زنه (بر خلاف قبل که
+// dealFullHands یک شافل کاملاً جدید بود) - چون dealRemaining فقط از ادامه‌ی
+// همون دکی که dealInitialFive برگردونده استفاده می‌کنه. پس کل دنباله‌ی rng ی
+// که یک دور تولید می‌کنه، منحصراً توسط dealForHakem مصرف می‌شه.
 //
 // این فایل خودش هیچ فرض جدیدی درباره‌ی قوانین بازی نمی‌کنه - فقط دو حالت
 // پخش رو با توجه به کد واقعی dealer.js (که هر دو از این‌جا: /game/hokm/dealer.js
@@ -26,11 +35,12 @@ function buildFindHakemDeckOrder() {
 }
 
 /**
- * ترتیب دسته برای مرحله‌ی «پخش کامل ۱۳ کارتی». پخش این مرحله از
- * nextSeat(hakemSeat) شروع می‌شه و به‌صورت چرخشی (seat به seat) یک کارت در
- * میان به هر seat می‌ده - دقیقاً مثل حلقه‌ی dealFullHands در dealer.js.
- * برای این‌که هر seat دقیقاً همون ۱۳ کارتِ SCRIPTED_HANDS[seat] رو بگیره،
- * باید دسته رو با همون ترتیب دور-به-دور «باز» بچینیم.
+ * ترتیب دسته‌ی ۵۲تایی برای مرحله‌ی دومِ dealForHakem: dealInitialFive
+ * (که بعداً با dealRemaining در chooseHokm تکمیل می‌شه). این دو تابع با هم
+ * دقیقاً معادل یک پخش دور-به-دورِ کامل از nextSeat(hakemSeat) هستن - همون
+ * چیزی که قبلاً dealFullHands به‌تنهایی انجام می‌داد - پس ساختن این ترتیب
+ * دقیقاً همون الگوریتم قبلیه، با این تفاوت که حالا در یک فراخوانی rng واحد
+ * (داخل dealForHakem) مصرف می‌شه، نه در یک فراخوانی جدا داخل chooseHokm.
  */
 function buildFullHandsDeckOrder(hakemSeat) {
   const startSeat = nextSeat(hakemSeat);
@@ -51,8 +61,10 @@ function buildFullHandsDeckOrder(hakemSeat) {
 
 /**
  * تابع rng ی که، وقتی به یک HokmRoundEngine جدید داده بشه، تضمین می‌کنه:
- *   - dealForHakem() → seat 0 (USER_SEAT) حاکم بشه
- *   - chooseHokm(0, 'SPADES') → دقیقاً SCRIPTED_HANDS به هر seat برسه
+ *   - dealForHakem() → seat 0 (USER_SEAT) حاکم بشه، و همون‌جا دقیقاً
+ *     SCRIPTED_HANDS به هر seat برسه (۵ کارت اول فوری، ۸ تای بعد پس از
+ *     chooseHokm - بدون نیاز به rng بیشتر)
+ *   - chooseHokm(0, 'SPADES') → دیگه هیچ rng ای مصرف نمی‌کنه
  *
  * @returns {Function} rng قابل‌تزریق به new HokmRoundEngine({ rng })
  */

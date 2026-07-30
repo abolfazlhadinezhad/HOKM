@@ -86,9 +86,10 @@ function makeSequenceRng(values) {
 
 /**
  * یک rng ترکیبی می‌سازه که ابتدا دنباله‌ی مربوط به «پخش برای پیدا کردن حاکم»
- * رو برمی‌گردونه و بعدش دنباله‌ی مربوط به «پخش کامل ۱۳ کارتی» رو - همون دو
- * فراخوانی rng ای که HokmRoundEngine.dealForHakem() و chooseHokm() به ترتیب
- * انجام می‌دن.
+ * رو برمی‌گردونه و بعدش دنباله‌ی مربوط به «پخش ۵+۸ کارتی» رو - همون دو
+ * فراخوانی rng ای که HokmRoundEngine.dealForHakem() به ترتیب انجام می‌ده
+ * (یک بار برای dealToFindHakem، یک بار برای dealInitialFive). chooseHokm()
+ * دیگه خودش هیچ rng ای مصرف نمی‌کنه.
  *
  * @param {number[]} findHakemSequence
  * @param {number[]} fullHandsSequence

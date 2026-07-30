@@ -6,6 +6,7 @@ import { useSocketEvent } from '../hooks/useSocketEvent';
 import { SUITS, tierInfo, tierOrdinal } from '../utils/domain';
 import { FeltTableBackground, OpponentPod, HokmBadge } from '../components/game/GameTableComponents';
 import { TrickArea, EmptyTrickHint } from '../components/game/TrickArea';
+import { HakemRevealOverlay } from '../components/game/HakemRevealOverlay';
 import { PlayerHandArc } from '../components/game/PlayerHandArc';
 import { Button } from '../components/ui';
 import { VoiceChatBar } from '../voice/VoiceChatBar';
@@ -31,6 +32,7 @@ export default function GamePage() {
   const [transientError, setTransientError] = useState(null);
   const [lastRoundOver, setLastRoundOver] = useState(null);
   const [matchResult, setMatchResult] = useState(null);
+  const [hakemReveal, setHakemReveal] = useState(null); // { revealSequence, hakemSeat } یا null
 
   useEffect(() => {
     socketManager.connect();
@@ -48,6 +50,20 @@ export default function GamePage() {
       socketManager.currentRoomId = roomId;
     }
   }, [roomId]);
+
+  useSocketEvent(
+    'game:started_payload',
+    (event) => {
+      // از دور دوم به بعد (حاکمِ تیمِ برنده‌ی دور قبل) revealSequence خالیه -
+      // چون پخشی برای تعیین حاکم انجام نشده، پس انیمیشن هم لازم نیست.
+      if (!event?.revealSequence?.length) {
+        setHakemReveal(null);
+        return;
+      }
+      setHakemReveal({ revealSequence: event.revealSequence, hakemSeat: event.hakemSeat });
+    },
+    [],
+  );
 
   useSocketEvent(
     'game:trick_result',
@@ -70,6 +86,8 @@ export default function GamePage() {
   );
 
   useSocketEvent('game:match_over', (event) => setMatchResult(event), []);
+
+  useSocketEvent('room:closed', () => setHakemReveal(null), []);
 
   useSocketEvent(
     'error',
@@ -98,7 +116,11 @@ export default function GamePage() {
     socketManager.playCard(cardId);
   }
 
-  const yourSeat = gameState?.yourSeat ?? -1;
+  // در لحظه‌ی game:started ممکنه gameState هنوز از دور/بازی قبل باشه (یا اصلاً
+  // null، برای اولین دور)، چون سرور همیشه game:started رو قبل از game:state
+  // می‌فرسته - پس برای seat خودمون به socketManager.currentSeat (که از
+  // room:state پر شده و همیشه به‌روزه) اولویت می‌دیم، نه gameState?.yourSeat.
+  const yourSeat = gameState?.yourSeat ?? socketManager.currentSeat ?? -1;
   const relativeSeatOf = (seat) => (yourSeat < 0 ? seat : ((seat - yourSeat) + 4) % 4);
 
   const topSeat = gameState?.seats?.find((s) => relativeSeatOf(s.seat) === 2);
@@ -180,7 +202,7 @@ export default function GamePage() {
 
             {/* Center trick area */}
             <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
-              {(!gameState?.currentTrick?.length && collectingToward == null) && (
+              {(!gameState?.currentTrick?.length && collectingToward == null && !hakemReveal) && (
                 <div className="flex h-full items-center justify-center">
                   <EmptyTrickHint />
                 </div>
@@ -191,6 +213,21 @@ export default function GamePage() {
                 collectingToward={collectingToward}
               />
             </div>
+
+            {/* انیمیشن تعیین حاکم: پخش تکی کارت‌ها تا اولین آس */}
+            {hakemReveal && (
+              <HakemRevealOverlay
+                revealSequence={hakemReveal.revealSequence}
+                hakemSeat={hakemReveal.hakemSeat}
+                relativeSeatOf={relativeSeatOf}
+                seatLabel={(seat) =>
+                  gameState?.seats?.find((s) => s.seat === seat)?.username ||
+                  socketManager.currentRoomState?.seats?.find((s) => s.seat === seat)?.username ||
+                  `بازیکن ${seat + 1}`
+                }
+                onDone={() => setHakemReveal(null)}
+              />
+            )}
 
             {gameState?.isMyTurn && (
               <div className="absolute bottom-32 left-1/2 -translate-x-1/2 rounded-xl bg-black/35 px-3 py-1 text-sm font-bold text-accentyellow-400">

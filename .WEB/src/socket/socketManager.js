@@ -671,6 +671,11 @@ export function toTutorialGameState(raw) {
 
 export function playableCardIds(gameState) {
   if (!gameState) return new Set();
+  // در فاز HOKM_SELECTION، کاربر ۵ کارت اولش رو می‌بینه ولی هنوز بازی
+  // (PLAYING) شروع نشده - این کارت‌ها فقط باید نمایش داده بشن، نه قابل‌کلیک/
+  // روشن باشن؛ وگرنه چون ledSuit هم هنوز null هست، تابع پایین‌تر همه‌شون رو
+  // اشتباهاً «قابل‌بازی» علامت می‌زد.
+  if (gameState.phase !== 'PLAYING') return new Set();
   const { hand, ledSuit } = gameState;
   if (!ledSuit) return new Set(hand.map((c) => c.id));
   const followable = hand.filter((c) => c.suit === ledSuit);

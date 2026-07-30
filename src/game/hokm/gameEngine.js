@@ -4,11 +4,11 @@
 //
 // فازهای دور:
 // HAKEM_SELECTION  -> پخش تکی تا اولین آس، تعیین حاکم
-// HOKM_SELECTION   -> پخش کامل ۱۳ کارت، حاکم باید خال حکم رو انتخاب کنه
-// PLAYING          -> بازی دست‌به‌دست تا وقتی یک تیم ۷ دست ببره
+// HOKM_SELECTION   -> پخش ۵ کارت اول (همه می‌بینن)، حاکم با همین ۵ تا خال حکم رو انتخاب می‌کنه
+// PLAYING          -> بعد از انتخاب خال، ۸ کارت باقی‌مونده پخش می‌شه؛ بازی دست‌به‌دست تا وقتی یک تیم ۷ دست ببره
 // ROUND_OVER       -> دور تموم شده، برنده مشخصه
 
-const { dealToFindHakem, dealFullHands } = require('./dealer');
+const { dealToFindHakem, dealInitialFive, dealRemaining } = require('./dealer');
 const { selectHokmSuit, HokmSelectionError } = require('./hokmSelection');
 const { isValidPlay, determineTrickWinner, InvalidMoveError } = require('./trickRules');
 const { createInitialScoreState, recordTrickWin, checkRoundOver } = require('./scoring');
@@ -45,7 +45,16 @@ class HokmRoundEngine {
 
     this.hakemSeat = null;
     this.hokmSuit = null;
-    this.hands = null; // { 0: [...13 cards], 1: [...], 2: [...], 3: [...] }
+    this.hands = null; // { 0: [...cards], 1: [...], 2: [...], 3: [...] } - بین HOKM_SELECTION (۵ کارت) و PLAYING (۱۳ کارت) اندازه‌ش فرق می‌کنه
+
+    // کارت‌های باقیمونده‌ی همون دسته‌ای که مرحله‌ی ۵کارتیِ اول ازش پخش شده -
+    // بین dealForHakem و chooseHokm نگه داشته می‌شه (و باید toJSON/fromJSON بشه)
+    // تا مرحله‌ی دوم پخش (۸ کارت باقی) دقیقاً از ادامه‌ی همون شافل باشه، نه یک
+    // دک کاملاً جدید - چون در حکم واقعی هر ۱۳ کارت هر نفر از یک شافل واحده.
+    this._remainingDeck = null;
+    // seat شروع پخش (چرخشی) - هم برای مرحله‌ی ۵کارتی و هم برای ادامه‌ی پخش در
+    // chooseHokm لازمه که یکی باشه، وگرنه ترتیب seat به seat به‌هم می‌خوره.
+    this._dealStartSeat = null;
 
     this.currentTrick = []; // آرایه‌ی { seat, card } برای دست جاری
     this.ledSuit = null;
@@ -64,10 +73,14 @@ class HokmRoundEngine {
   // ==========================================================================
 
   /**
-   * اجرای پخش تکی برای تعیین حاکم. باید فقط یک‌بار در ابتدای دور صدا زده بشه.
+   * اجرای پخش تکی برای تعیین حاکم، و بلافاصله پخش ۵ کارت اول به هر بازیکن
+   * (که همه می‌بینن - نه فقط حاکم؛ نگاه کن به getPlayerView). باید فقط
+   * یک‌بار در ابتدای دور صدا زده بشه.
    * اگه forcedHakemSeat ست شده باشه (دورهای بعد از دور اول - طبق قانون
-   * «حاکمِ تیم برنده‌ی دور قبل»)، به‌جای پخش/رندوم واقعی، فقط یک revealSequence
-   * خالی برمی‌گردونه و همون seat از پیش‌تعیین‌شده رو حاکم می‌کنه.
+   * «حاکمِ تیم برنده‌ی دور قبل»)، به‌جای پخش/رندوم واقعی برای تعیین حاکم،
+   * فقط یک revealSequence خالی برمی‌گردونه؛ اما پخش ۵ کارت اول در این حالت
+   * هم دقیقاً مثل بقیه‌ی دورها انجام می‌شه - حاکم در هر دور (نه فقط دور اول)
+   * باید با دیدن ۵ کارت اول خودش، خال حکم رو انتخاب کنه.
    * @returns {{ hakemSeat: number, revealSequence: Array }}
    */
   dealForHakem() {
@@ -75,14 +88,25 @@ class HokmRoundEngine {
       throw new GameStateError(`نمی‌شه تو فاز ${this.phase} حاکم رو تعیین کرد`);
     }
 
+    let hakemSeat;
+    let revealSequence;
+
     if (this._forcedHakemSeat !== null) {
-      this.hakemSeat = this._forcedHakemSeat;
-      this.phase = PHASES.HOKM_SELECTION;
-      return { hakemSeat: this.hakemSeat, revealSequence: [] };
+      hakemSeat = this._forcedHakemSeat;
+      revealSequence = [];
+    } else {
+      ({ hakemSeat, revealSequence } = dealToFindHakem(this._initialStartSeat, this.rng));
     }
 
-    const { hakemSeat, revealSequence } = dealToFindHakem(this._initialStartSeat, this.rng);
     this.hakemSeat = hakemSeat;
+
+    // پخش ۵ کارت اول - از نفر بعد از حاکم شروع می‌شه (قرارداد رایج، همون
+    // seat ای که مرحله‌ی دوم پخش هم باید از ادامه‌ش شروع بشه).
+    this._dealStartSeat = nextSeat(this.hakemSeat);
+    const { hands, remainingDeck } = dealInitialFive(this._dealStartSeat, this.rng);
+    this.hands = hands;
+    this._remainingDeck = remainingDeck;
+
     this.phase = PHASES.HOKM_SELECTION;
 
     return { hakemSeat, revealSequence };
@@ -93,8 +117,10 @@ class HokmRoundEngine {
   // ==========================================================================
 
   /**
-   * حاکم خال حکم رو انتخاب می‌کنه. بلافاصله بعدش کارت‌های کامل پخش می‌شن
-   * و بازی وارد فاز PLAYING می‌شه. نفر شروع‌کننده‌ی اولین دست، خود حاکم است.
+   * حاکم خال حکم رو انتخاب می‌کنه (بعد از دیدن ۵ کارت اول خودش که در
+   * dealForHakem پخش شده). بلافاصله بعدش ۸ کارت باقیمونده (از همون دسته‌ی
+   * ۵کارتی، نه یک دک جدید) روی دست هرکس اضافه می‌شه تا به ۱۳ برسه، و بازی
+   * وارد فاز PLAYING می‌شه. نفر شروع‌کننده‌ی اولین دست، خود حاکم است.
    *
    * @param {number} seat - seat کسی که داره خال رو انتخاب می‌کنه (باید حاکم باشه)
    * @param {string} suit
@@ -109,9 +135,11 @@ class HokmRoundEngine {
 
     this.hokmSuit = selectHokmSuit(suit);
 
-    // پخش کامل ۱۳ کارت به هر بازیکن - پخش از نفر بعد از حاکم شروع می‌شه (قرارداد رایج)
-    const { hands } = dealFullHands(nextSeat(this.hakemSeat), this.rng);
+    // تکمیل هر دست از ۵ به ۱۳ کارت - از ادامه‌ی همون دسته‌ی شافل‌شده‌ای که
+    // ۵ کارت اول ازش پخش شده بود (dealForHakem)، با همون ترتیب seat به seat.
+    const { hands } = dealRemaining(this.hands, this._remainingDeck, this._dealStartSeat);
     this.hands = hands;
+    this._remainingDeck = null;
 
     this.phase = PHASES.PLAYING;
     this.turnSeat = this.hakemSeat; // حاکم اولین دست رو شروع می‌کنه
@@ -232,6 +260,11 @@ class HokmRoundEngine {
       hakemSeat: this.hakemSeat,
       hokmSuit: this.hokmSuit,
       hands: this.hands,
+      // بین HOKM_SELECTION و PLAYING باید persist بشن وگرنه یک request بعدی
+      // (مثلاً روی یک process/instance دیگه که room رو از Redis می‌خونه) نمی‌تونه
+      // مرحله‌ی دوم پخش (۸ کارت باقی) رو کامل کنه - نگاه کن به chooseHokm.
+      _remainingDeck: this._remainingDeck,
+      _dealStartSeat: this._dealStartSeat,
       currentTrick: this.currentTrick,
       ledSuit: this.ledSuit,
       turnSeat: this.turnSeat,
@@ -251,6 +284,11 @@ class HokmRoundEngine {
       hakemSeat: data.hakemSeat,
       hokmSuit: data.hokmSuit,
       hands: data.hands,
+      // اگه undefined باشه (مثلاً snapshot قدیمی از قبل این تغییر، یا دوری که
+      // از fromJSON دوباره ساخته نشده)، null امنه - چون تا وقتی توی
+      // HOKM_SELECTION گیر نکرده باشیم اصلاً استفاده نمی‌شه.
+      _remainingDeck: data._remainingDeck ?? null,
+      _dealStartSeat: data._dealStartSeat ?? null,
       currentTrick: data.currentTrick,
       ledSuit: data.ledSuit,
       turnSeat: data.turnSeat,
