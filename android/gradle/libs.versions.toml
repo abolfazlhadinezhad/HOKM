@@ -11,6 +11,7 @@ okhttp = "4.12.0"
 gson = "2.11.0"
 socketIo = "2.1.1"
 encryptedSharedPreferences = "1.1.0"
+junit = "4.13.2"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -31,6 +32,7 @@ okhttp-logging = { group = "com.squareup.okhttp3", name = "logging-interceptor",
 gson = { group = "com.google.code.gson", name = "gson", version.ref = "gson" }
 socket-io-client = { group = "io.socket", name = "socket.io-client", version.ref = "socketIo" }
 encrypted-shared-prefs = { group = "androidx.security", name = "security-crypto", version.ref = "encryptedSharedPreferences" }
+junit = { group = "junit", name = "junit", version.ref = "junit" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

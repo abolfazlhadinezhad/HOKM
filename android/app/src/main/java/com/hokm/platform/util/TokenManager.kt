@@ -6,7 +6,14 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import java.util.UUID
 
-class TokenManager(context: Context) {
+interface AuthTokenStore {
+    var accessToken: String?
+    var refreshToken: String?
+    fun saveAuthTokens(accessToken: String, refreshToken: String)
+    fun clearAll()
+}
+
+class TokenManager(context: Context) : AuthTokenStore {
     private val masterKey = MasterKey.Builder(context)
         .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
         .build()
@@ -19,11 +26,11 @@ class TokenManager(context: Context) {
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
     )
 
-    var accessToken: String?
+    override var accessToken: String?
         get() = prefs.getString(KEY_ACCESS_TOKEN, null)
         set(value) = prefs.edit().putString(KEY_ACCESS_TOKEN, value).apply()
 
-    var refreshToken: String?
+    override var refreshToken: String?
         get() = prefs.getString(KEY_REFRESH_TOKEN, null)
         set(value) = prefs.edit().putString(KEY_REFRESH_TOKEN, value).apply()
 
@@ -57,12 +64,12 @@ class TokenManager(context: Context) {
         return accessToken != null && refreshToken != null
     }
 
-    fun saveAuthTokens(accessToken: String, refreshToken: String) {
+    override fun saveAuthTokens(accessToken: String, refreshToken: String) {
         this.accessToken = accessToken
         this.refreshToken = refreshToken
     }
 
-    fun clearAll() {
+    override fun clearAll() {
         // deviceId رو عمداً حفظ می‌کنیم تا بعد از logout، ورود مهمان بعدی
         // دوباره به همون حساب مهمان وصل بشه به‌جای ساخت یوزر جدید.
         val deviceId = prefs.getString(KEY_DEVICE_ID, null)

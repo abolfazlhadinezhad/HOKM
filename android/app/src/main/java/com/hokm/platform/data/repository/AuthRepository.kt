@@ -3,7 +3,6 @@ package com.hokm.platform.data.repository
 import com.hokm.platform.data.remote.AuthApi
 import com.hokm.platform.data.remote.GuestLoginRequest
 import com.hokm.platform.data.remote.LinkPhoneRequest
-import com.hokm.platform.data.remote.RefreshRequest
 import com.hokm.platform.data.remote.RequestOtpRequest
 import com.hokm.platform.data.remote.VerifyOtpRequest
 import com.hokm.platform.domain.User
@@ -63,18 +62,6 @@ class AuthRepository(
             phoneNumber = response.user.phoneNumber,
             isGuest = response.user.isGuest,
         )
-    }
-
-    suspend fun refreshToken(): Boolean {
-        val refreshToken = tokenManager.refreshToken ?: return false
-        return try {
-            val response = authApi.refresh(RefreshRequest(refreshToken))
-            tokenManager.saveAuthTokens(response.accessToken, response.refreshToken)
-            true
-        } catch (e: Exception) {
-            tokenManager.clearAll()
-            false
-        }
     }
 
     suspend fun logout() {

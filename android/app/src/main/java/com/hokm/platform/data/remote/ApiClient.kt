@@ -7,6 +7,7 @@ import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
+import kotlinx.coroutines.runBlocking
 import java.util.concurrent.TimeUnit
 
 object ApiClient {
@@ -42,8 +43,17 @@ object ApiClient {
             }
         }
 
+        // Keep refresh traffic on a separate client so a failed refresh cannot
+        // recursively invoke this authenticator. OkHttp serializes overlapping
+        // 401 responses through AccessTokenAuthenticator and reuses the rotated token.
+        val refreshApi = buildRefreshApi()
+        val tokenAuthenticator = AccessTokenAuthenticator(tokenManager) { refreshToken ->
+            runBlocking { refreshApi.refresh(RefreshRequest(refreshToken)) }
+        }
+
         val client = OkHttpClient.Builder()
             .addInterceptor(authInterceptor)
+            .authenticator(tokenAuthenticator)
             .addInterceptor(loggingInterceptor)
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
@@ -55,6 +65,21 @@ object ApiClient {
             .client(client)
             .addConverterFactory(GsonConverterFactory.create())
             .build()
+    }
+
+    private fun buildRefreshApi(): AuthApi {
+        val refreshClient = OkHttpClient.Builder()
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .build()
+
+        return Retrofit.Builder()
+            .baseUrl(BuildConfig.BASE_URL)
+            .client(refreshClient)
+            .addConverterFactory(GsonConverterFactory.create())
+            .build()
+            .create(AuthApi::class.java)
     }
 
     fun create(tokenManager: TokenManager): AuthApi {

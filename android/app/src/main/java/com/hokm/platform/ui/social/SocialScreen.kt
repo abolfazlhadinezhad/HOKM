@@ -1,5 +1,7 @@
 package com.hokm.platform.ui.social
 
+import android.os.Bundle
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,7 +26,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,16 +47,6 @@ import com.hokm.platform.ui.theme.Blue700
 import com.hokm.platform.ui.theme.Dark800
 import com.hokm.platform.ui.theme.Dark900
 
-/** زیرصفحه‌های داخلی تب اجتماعی - با یک استک ساده‌ی in-memory (نه NavController کامل) مدیریت می‌شن. */
-private sealed class SocialDestination {
-    data object Menu : SocialDestination()
-    data object Friends : SocialDestination()
-    data object Clan : SocialDestination()
-    data object Messages : SocialDestination()
-    data class DirectChat(val userId: String, val displayName: String) : SocialDestination()
-    data class ClanChat(val clanId: String, val clanName: String) : SocialDestination()
-}
-
 /**
  * تب «اجتماعی» - یک منوی میانی با سه کارت بزرگ (دوستان/کلن/پیام‌ها)، دقیقاً
  * مثل زیرتب‌های اجتماعی در کلش رویال. ناوبری داخلی این تب مستقل از بقیه‌ی
@@ -62,6 +55,11 @@ private sealed class SocialDestination {
 @Composable
 fun SocialScreen() {
     var destination by rememberSaveableSocialDestination()
+    val backDestination = destination.backDestination()
+
+    BackHandler(enabled = backDestination != null) {
+        backDestination?.let { destination = it }
+    }
 
     when (val current = destination) {
         is SocialDestination.Menu -> SocialMenuContent(
@@ -73,7 +71,7 @@ fun SocialScreen() {
         is SocialDestination.Friends -> FriendsScreen(
             onBack = { destination = SocialDestination.Menu },
             onOpenDirectChat = { userId, displayName ->
-                destination = SocialDestination.DirectChat(userId, displayName)
+                destination = SocialDestination.DirectChat(userId, displayName, DirectChatOrigin.FRIENDS)
             },
         )
 
@@ -87,30 +85,74 @@ fun SocialScreen() {
         is SocialDestination.Messages -> DirectMessagesScreen(
             onBack = { destination = SocialDestination.Menu },
             onOpenConversation = { userId, displayName ->
-                destination = SocialDestination.DirectChat(userId, displayName)
+                destination = SocialDestination.DirectChat(userId, displayName, DirectChatOrigin.MESSAGES)
             },
         )
 
         is SocialDestination.DirectChat -> DirectChatScreen(
             otherUserId = current.userId,
             otherDisplayName = current.displayName,
-            onBack = { destination = SocialDestination.Messages },
+            onBack = { destination = current.backDestination() ?: SocialDestination.Menu },
         )
 
         is SocialDestination.ClanChat -> ClanChatScreen(
             clanId = current.clanId,
             clanName = current.clanName,
-            onBack = { destination = SocialDestination.Clan },
+            onBack = { destination = current.backDestination() ?: SocialDestination.Menu },
         )
     }
 }
 
-// SocialDestination نوع ساده‌ای نیست که rememberSaveable مستقیم قبولش کنه (چون
-// Saver پیش‌فرض نداره)؛ برای همین به‌جای remember mutableStateOf ساده از یک
-// wrapper با کلیدهای پایه استفاده می‌کنیم که rotation صفحه حداقل به منو برگرده.
+private val socialDestinationSaver = Saver<SocialDestination, Bundle>(
+    save = { destination ->
+        Bundle().apply {
+            when (destination) {
+                SocialDestination.Menu -> putString("destination", "menu")
+                SocialDestination.Friends -> putString("destination", "friends")
+                SocialDestination.Clan -> putString("destination", "clan")
+                SocialDestination.Messages -> putString("destination", "messages")
+                is SocialDestination.DirectChat -> {
+                    putString("destination", "direct-chat")
+                    putString("userId", destination.userId)
+                    putString("displayName", destination.displayName)
+                    putString("origin", destination.origin.name)
+                }
+                is SocialDestination.ClanChat -> {
+                    putString("destination", "clan-chat")
+                    putString("clanId", destination.clanId)
+                    putString("clanName", destination.clanName)
+                }
+            }
+        }
+    },
+    restore = { saved ->
+        when (saved.getString("destination")) {
+            "friends" -> SocialDestination.Friends
+            "clan" -> SocialDestination.Clan
+            "messages" -> SocialDestination.Messages
+            "direct-chat" -> {
+                val origin = saved.getString("origin")?.let { value ->
+                    DirectChatOrigin.entries.firstOrNull { it.name == value }
+                } ?: DirectChatOrigin.MESSAGES
+                val userId = saved.getString("userId")
+                val displayName = saved.getString("displayName")
+                if (userId != null && displayName != null) SocialDestination.DirectChat(userId, displayName, origin)
+                else SocialDestination.Menu
+            }
+            "clan-chat" -> {
+                val clanId = saved.getString("clanId")
+                val clanName = saved.getString("clanName")
+                if (clanId != null && clanName != null) SocialDestination.ClanChat(clanId, clanName)
+                else SocialDestination.Menu
+            }
+            else -> SocialDestination.Menu
+        }
+    },
+)
+
 @Composable
 private fun rememberSaveableSocialDestination() =
-    remember { mutableStateOf<SocialDestination>(SocialDestination.Menu) }
+    rememberSaveable(stateSaver = socialDestinationSaver) { mutableStateOf<SocialDestination>(SocialDestination.Menu) }
 
 @Composable
 private fun SocialMenuContent(

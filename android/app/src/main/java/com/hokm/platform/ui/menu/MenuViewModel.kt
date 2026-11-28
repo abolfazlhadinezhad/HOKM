@@ -17,6 +17,7 @@ class MenuViewModel(application: Application) : AndroidViewModel(application) {
     private val authRepository = app.container.authRepository
     private val economyRepository = app.container.economyRepository
     private val socketManager = app.container.socketManager
+    private val tokenManager = app.container.tokenManager
 
     var user by mutableStateOf<User?>(null)
         private set
@@ -88,20 +89,10 @@ class MenuViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 user = authRepository.getCurrentUser()
-            } catch (e: Exception) {
-                // توکن منقضی/نامعتبره. تلاش برای رفرش می‌کنیم؛ اگه نشد یعنی باید دوباره لاگین کنه.
-                // توجه: این پروژه هنوز refresh interceptor خودکار روی OkHttp نداره (فاز بعدی)،
-                // پس اینجا صریحاً یه بار تلاش می‌کنیم.
-                val refreshed = authRepository.refreshToken()
-                if (refreshed) {
-                    try {
-                        user = authRepository.getCurrentUser()
-                    } catch (_: Exception) {
-                        sessionExpired = true
-                    }
-                } else {
-                    sessionExpired = true
-                }
+            } catch (_: Exception) {
+                // Authenticated requests refresh once in the shared OkHttp client.
+                // A cleared token pair means that refresh was rejected.
+                sessionExpired = !tokenManager.hasTokens()
             }
         }
     }
