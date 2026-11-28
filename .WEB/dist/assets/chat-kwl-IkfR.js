@@ -1,0 +1,1 @@
+import{g as e}from"./index-Cz4xYP_9.js";var t={listRecentConversations:(t=30)=>e.get(`/chat/direct`,{params:{limit:t}}),getDirectHistory:(t,n={})=>e.get(`/chat/direct/${t}`,{params:n}),getClanHistory:(t,n={})=>e.get(`/chat/clan/${t}`,{params:n})};export{t};

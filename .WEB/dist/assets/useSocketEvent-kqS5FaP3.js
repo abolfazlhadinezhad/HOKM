@@ -1,0 +1,1 @@
+import{a as e,n as t}from"./jsx-runtime-KJkY8l8U.js";import{m as n}from"./index-Cz4xYP_9.js";var r=e(t(),1);function i(e,t,i=[]){(0,r.useEffect)(()=>{let r,i=n.on(e,e=>{typeof r==`function`&&r(),r=t(e)});return()=>{i(),typeof r==`function`&&r()}},i)}export{i as t};
