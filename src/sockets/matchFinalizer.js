@@ -66,15 +66,25 @@ async function finalizeMatchOver(io, roomId, finishedGameSnapshot, result) {
   // یک آبجکت room قدیمی (از قبل از تاخیرهای broadcast) رو کورکورانه دوباره
   // ذخیره کنیم (که می‌تونست تغییرات هم‌زمان دیگه‌ای مثل جایگزینی ربات یک
   // seat غایب رو از بین ببره).
-  const finishedRoom = await withRoomLock(roomId, async () => {
+  const finalization = await withRoomLock(roomId, async () => {
     const freshRoom = await getRoom(roomId);
     if (!freshRoom) return null;
+
+    // A stale client event, a duplicate Socket.IO delivery, and the bot and
+    // human completion paths can all reach this function for the same room.
+    // Once FINISHED is persisted, the side effects below must run exactly once.
+    if (freshRoom.status === 'FINISHED') {
+      return { room: freshRoom, duplicate: true };
+    }
+
     freshRoom.status = 'FINISHED';
     freshRoom.game = finishedGameSnapshot; // نتیجه‌ی نهایی بازی - authoritative
     await saveRoom(freshRoom);
-    return freshRoom;
+    return { room: freshRoom, duplicate: false };
   });
-  const effectiveRoom = finishedRoom || { game: finishedGameSnapshot, seats: [], mode: undefined };
+  if (!finalization || finalization.duplicate) return;
+
+  const effectiveRoom = finalization.room || { game: finishedGameSnapshot, seats: [], mode: undefined };
 
   // این سه سرویس (رنک، پاداش سکه، امتیاز کلن) کاملاً مستقلن - هرکدوم روی
   // جدول‌های کاملاً جدا (UserRank/GameResult، CurrencyWallet، ClanWeeklyScore)

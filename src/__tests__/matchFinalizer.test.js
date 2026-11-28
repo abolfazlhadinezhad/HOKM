@@ -127,4 +127,21 @@ describe('matchFinalizer — finalizeMatchOver', () => {
     expect(matchOver.payload.rankChanges).toBeNull();
     expect(matchOver.payload.coinRewards).toEqual([{ userId: 'u0', coinAwarded: 5 }]);
   });
+
+  test('تلاش تکراری برای پایان همان room هیچ side effect یا match_over دومی ایجاد نمی‌کند', async () => {
+    rankService.applyRankedMatchResult.mockResolvedValue({ playerResults: [{ userId: 'u0' }] });
+    matchRewardService.awardMatchRewards.mockResolvedValue([{ userId: 'u0', coinAwarded: 10 }]);
+    clanWarService.awardWinToClans.mockResolvedValue([]);
+
+    const { io, emitted } = makeFakeIo(roomId, ['sid-0']);
+    await finalizeMatchOver(io, roomId, baseRoom.game, result);
+
+    getRoom.mockResolvedValue({ ...baseRoom, status: 'FINISHED' });
+    await finalizeMatchOver(io, roomId, baseRoom.game, result);
+
+    expect(rankService.applyRankedMatchResult).toHaveBeenCalledTimes(1);
+    expect(matchRewardService.awardMatchRewards).toHaveBeenCalledTimes(1);
+    expect(clanWarService.awardWinToClans).toHaveBeenCalledTimes(1);
+    expect(emitted.filter((event) => event.event === 'game:match_over')).toHaveLength(1);
+  });
 });
