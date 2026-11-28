@@ -2,6 +2,7 @@
 // prisma به‌طور کامل mock می‌شه.
 
 jest.mock('../config/prisma', () => ({
+  $transaction: jest.fn(),
   currencyWallet: {
     upsert: jest.fn(),
     updateMany: jest.fn(),
@@ -19,6 +20,7 @@ const walletService = require('../services/wallet.service');
 
 beforeEach(() => {
   jest.clearAllMocks();
+  prisma.$transaction.mockImplementation((callback) => callback(prisma));
 });
 
 describe('wallet.service — getOrCreateWallet / getWalletSummary', () => {
@@ -50,6 +52,33 @@ describe('wallet.service — credit', () => {
       data: expect.objectContaining({ userId: 'u1', currencyType: 'COIN', amount: 50, type: 'EARN_DAILY_LOGIN', balanceAfter: 150 }),
     });
     expect(result.wallet.coinBalance).toBe(150);
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  test('افزایش موجودی و ثبت تراکنش هر دو داخل همان transaction اجرا می‌شوند', async () => {
+    let transactionOpen = false;
+    prisma.$transaction.mockImplementation(async (callback) => {
+      transactionOpen = true;
+      try {
+        return await callback(prisma);
+      } finally {
+        transactionOpen = false;
+      }
+    });
+    prisma.currencyWallet.upsert.mockImplementation(async () => {
+      expect(transactionOpen).toBe(true);
+      return { userId: 'u1', coinBalance: 150, gemBalance: 0 };
+    });
+    prisma.currencyTransaction.create.mockImplementation(async () => {
+      expect(transactionOpen).toBe(true);
+      return { id: 'tx1', amount: 50 };
+    });
+
+    await walletService.credit({
+      userId: 'u1', currencyType: 'COIN', amount: 50, type: 'EARN_DAILY_LOGIN',
+    });
+
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
   });
 
   test('amount غیرصحیح یا منفی رو رد می‌کنه', async () => {
@@ -99,6 +128,7 @@ describe('wallet.service — debit', () => {
       data: expect.objectContaining({ amount: -30, balanceAfter: 70, type: 'SPEND_SHOP' }),
     });
     expect(result.wallet.coinBalance).toBe(70);
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
   });
 
   test('موجودی ناکافی (چک اولیه): WalletError با statusCode 402 پرتاب می‌کنه', async () => {
@@ -119,6 +149,40 @@ describe('wallet.service — debit', () => {
     await expect(
       walletService.debit({ userId: 'u1', currencyType: 'COIN', amount: 50, type: 'SPEND_SHOP' }),
     ).rejects.toMatchObject({ statusCode: 402 });
+  });
+
+  test('ساخت کیف‌پول، کسر موجودی و ثبت audit داخل همان transaction انجام می‌شود', async () => {
+    let transactionOpen = false;
+    prisma.$transaction.mockImplementation(async (callback) => {
+      transactionOpen = true;
+      try {
+        return await callback(prisma);
+      } finally {
+        transactionOpen = false;
+      }
+    });
+    prisma.currencyWallet.upsert.mockImplementation(async () => {
+      expect(transactionOpen).toBe(true);
+      return { userId: 'u1', coinBalance: 100, gemBalance: 0 };
+    });
+    prisma.currencyWallet.updateMany.mockImplementation(async () => {
+      expect(transactionOpen).toBe(true);
+      return { count: 1 };
+    });
+    prisma.currencyWallet.findUnique.mockImplementation(async () => {
+      expect(transactionOpen).toBe(true);
+      return { userId: 'u1', coinBalance: 70, gemBalance: 0 };
+    });
+    prisma.currencyTransaction.create.mockImplementation(async () => {
+      expect(transactionOpen).toBe(true);
+      return { id: 'tx2' };
+    });
+
+    await walletService.debit({
+      userId: 'u1', currencyType: 'COIN', amount: 30, type: 'SPEND_SHOP',
+    });
+
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
   });
 
   test('amount غیرصحیح رو رد می‌کنه', async () => {

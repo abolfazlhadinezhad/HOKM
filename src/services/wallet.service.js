@@ -33,8 +33,8 @@ function assertValidCurrency(currencyType) {
 /**
  * کیف‌پول کاربر رو برمی‌گردونه؛ اگه وجود نداشته باشه با موجودی صفر می‌سازه.
  */
-async function getOrCreateWallet(userId) {
-  return prisma.currencyWallet.upsert({
+async function getOrCreateWallet(userId, client = prisma) {
+  return client.currencyWallet.upsert({
     where: { userId },
     update: {},
     create: { userId, coinBalance: 0, gemBalance: 0 },
@@ -71,7 +71,14 @@ async function credit({ userId, currencyType, amount, type, metadata }, tx) {
     throw new WalletError('مقدار credit باید یک عدد صحیح مثبت باشه');
   }
 
-  const client = tx || prisma;
+  // Keep the balance change and its audit row in the same database transaction.
+  if (!tx) {
+    return prisma.$transaction((transactionClient) =>
+      credit({ userId, currencyType, amount, type, metadata }, transactionClient),
+    );
+  }
+
+  const client = tx;
   const field = CURRENCY_FIELD[currencyType];
 
   const wallet = await client.currencyWallet.upsert({
@@ -107,7 +114,14 @@ async function debit({ userId, currencyType, amount, type, metadata }, tx) {
     throw new WalletError('مقدار debit باید یک عدد صحیح مثبت باشه');
   }
 
-  const client = tx || prisma;
+  // Keep the balance change and its audit row in the same database transaction.
+  if (!tx) {
+    return prisma.$transaction((transactionClient) =>
+      debit({ userId, currencyType, amount, type, metadata }, transactionClient),
+    );
+  }
+
+  const client = tx;
   const field = CURRENCY_FIELD[currencyType];
 
   // موجودی رو با یک read اولیه چک می‌کنیم تا خطای واضح بدیم؛ ولی کسر واقعی
@@ -115,7 +129,7 @@ async function debit({ userId, currencyType, amount, type, metadata }, tx) {
   // در برابر race condition (دو درخواست هم‌زمان) هم درست کار کنه - اگه بین
   // چک اولیه و update موجودی توسط یک درخواست دیگه کم شده باشه، updateMany
   // چیزی رو تغییر نمی‌ده (count=0) و ما خطای موجودی ناکافی می‌دیم.
-  const wallet = await getOrCreateWallet(userId);
+  const wallet = await getOrCreateWallet(userId, client);
   if (wallet[field] < amount) {
     throw new WalletError('موجودی کافی نیست', 402);
   }
